@@ -24,7 +24,7 @@ const uint8_t deep_row[NDEEP] = {PR_WAVE, PR_MORPH, PR_FOLD, PR_SYMMETRY, PR_FOL
                                  PR_ON, PR_NOTE, PR_OCTAVE, PR_RATIO, PR_LEVEL, PR_PAN,
                                  PR_SLOPES, PR_PACE, PR_DRIFT, PR_EBB, PR_PINGS, PR_LOWCUT, PR_HIGHCUT,
                                  PR_SOUND, PR_CHORD, PR_ROOT, PR_VOLUME};
-const char *const menu_name[NMENU] = {"SOUNDS", "MACROS", "SETUP", "DRONE / SYNTH", "KEYS OFF", "QUIT"};
+const char *const menu_name[NMENU] = {"SOUNDS", "MACROS", "SETUP", "DRONE / SYNTH", "KEYS OFF", "UPDATE", "QUIT"};
 
 static void say(const char *f, ...)
 {
@@ -215,6 +215,22 @@ static void open_view(int v)
         app.srow = clip(app.srow, 0, S_LIB + nsound - 1);
 }
 
+int app_offer(void)
+{
+    static uint32_t last;
+    int k, busy = app.view != V_MAIN || play.motion == M_REC || play.motion == M_OVER;
+    for (k = 0; k < NKEY; k++)
+        busy |= held[k];
+    if (busy || !last)
+        last = app.now ? app.now : 1;
+    if (app.now - last < 1500)
+        return 0;
+    last = 0;
+    open_view(V_UPDATE);
+    app.sure_until = app.now + 700;       /* (an A meant for what was there before doesn't count) */
+    return 1;
+}
+
 static void sounds_key(const PnAction *a, int key)
 {
     int i = app.srow - S_LIB, u, n = S_LIB + nsound, any = 0;
@@ -394,6 +410,10 @@ static void act(const PnAction *a, int key)
             case 2: open_view(V_SETUP); break;
             case 3: drone_synth(); open_view(V_MAIN); break;
             case 4: play_keys_off(); open_view(V_MAIN); break;
+            case 5:
+                open_view(V_UPDATE);
+                app.ask = app.news == NEW_THERE || app.news == NEW_COMING || app.news == NEW_IN ? app.ask : ASK_CHECK;
+                break;
             default: app.quit = 1;
             }
         }
@@ -418,6 +438,14 @@ static void act(const PnAction *a, int key)
                 changed();
             }
         }
+        break;
+    case V_UPDATE:
+        if (key == K_A_ && app.now >= app.sure_until && (app.news == NEW_THERE || app.news == NEW_FAILED))
+            app.ask = ASK_INSTALL;
+        else if (key == K_A_ && (app.news == NEW_NO_CHECK || app.news == NEW_CURRENT))
+            app.ask = ASK_CHECK;
+        else if (key == K_B_ && app.news != NEW_COMING)
+            open_view(V_MAIN);
         break;
     case V_MACROS:
         if (a->kind == PN_MOVE) {

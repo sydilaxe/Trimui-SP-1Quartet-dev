@@ -520,14 +520,53 @@ static void deep(void)
 static void menu(void)
 {
     int i;
-    panel(332, 150, 360, 380, "QUARTET");
+    panel(332, 130, 360, 430, "QUARTET");
     for (i = 0; i < NMENU; i++) {
-        int y = 210 + i * 50;
+        int y = 190 + i * 50;
         if (i == app.menu)
             rbox(346, (float)y, 294, 42, 8, DARK, 0);
         put(&F_MID, 366, y + 9, i == app.menu ? WHITE : INK, i != 3 || app_one() < 0 ? menu_name[i] : app_synth() ? "PLAY AS A DRONE" : "PLAY AS A SYNTH");
     }
     help("UP DOWN choose   A open   MENU back");
+}
+
+static void update_page(void)
+{
+    char t[80], a[60];
+    const char *w = app.why;
+    int y = 330, k;
+    panel(182, 210, 660, 300, "UPDATE");
+    snprintf(t, sizeof t, "THIS IS QUARTET %.20s", app.version);
+    put(&F_MID, 206, 274, FAINT, t);
+    t[0] = 0;
+    switch (app.news) {
+    case NEW_NONE: case NEW_CHECKING: snprintf(t, sizeof t, "LOOKING FOR A NEWER ONE"); break;
+    case NEW_CURRENT: snprintf(t, sizeof t, "IT IS THE NEWEST"); break;
+    case NEW_THERE: snprintf(t, sizeof t, "QUARTET %.20s IS OUT", app.newer); break;
+    case NEW_NO_CHECK: snprintf(t, sizeof t, "COULD NOT LOOK: IS WI-FI ON?"); break;
+    case NEW_COMING: snprintf(t, sizeof t, "GETTING %.20s", app.newer); break;
+    case NEW_IN: snprintf(t, sizeof t, "DONE: STARTING %.20s", app.newer); break;
+    default: snprintf(t, sizeof t, "IT DID NOT WORK. NOTHING IS CHANGED"); break;
+    }
+    put(&F_MID, 206, y, INK, t);
+    if (app.news == NEW_THERE) {
+        put(&F_SMALL, 206, y + 40, INK, "Your sounds and settings stay.");
+        put(&F_SMALL, 206, y + 66, INK, "The SP-1s play on while the app starts again.");
+    } else if (app.news == NEW_COMING) {
+        rbox(206, (float)y + 50, 560, 14, 7, SLOT, 0);
+        rbox(206, (float)y + 50, 14 + 5.46f * (float)app.news_at, 14, 7, RED, 0);
+    } else if (app.news == NEW_NO_CHECK || app.news == NEW_FAILED) {
+        for (; *w && y < 420; w += k, y += 26) {      /* (why, over a few lines) */
+            for (k = 0; w[k] && k < (int)sizeof a - 1; k++)
+                a[k] = w[k];
+            for (; w[k] && k > 20 && w[k] != ' '; k--) {}
+            a[k] = 0;
+            put(&F_SMALL, 206, y + 40, FAINT, a);
+        }
+    }
+    help(app.news == NEW_THERE || app.news == NEW_FAILED ? "A get it   B later (it is in the MENU)"
+         : app.news == NEW_COMING || app.news == NEW_IN  ? "A moment"
+         : app.news == NEW_NO_CHECK || app.news == NEW_CURRENT ? "A look again   B back" : "B back");
 }
 
 static void sounds_page(void)
@@ -684,6 +723,7 @@ static void page(void)
     case V_MENU: menu(); break;
     case V_SOUNDS: sounds_page(); break;
     case V_NAME: name_page(); break;
+    case V_UPDATE: update_page(); break;
     case V_MACROS: macros_page(); break;
     case V_SETUP: setup_page(); break;
     }

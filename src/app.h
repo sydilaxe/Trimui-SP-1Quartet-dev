@@ -9,7 +9,9 @@
 
 /* the front panel. (The first eight in padnav's order) */
 enum { K_UP_, K_DOWN_, K_LEFT_, K_RIGHT_, K_A_, K_B_, K_X_, K_Y_, K_SELECT_, K_START_, K_MENU_, K_F1_, K_F2_, K_L3_, K_R3_, NKEY };
-enum { V_MAIN, V_DEEP, V_MENU, V_SOUNDS, V_MACROS, V_SETUP, V_NAME };
+enum { V_MAIN, V_DEEP, V_MENU, V_SOUNDS, V_MACROS, V_SETUP, V_NAME, V_UPDATE };
+enum { NEW_NONE, NEW_CHECKING, NEW_CURRENT, NEW_THERE, NEW_NO_CHECK, NEW_COMING, NEW_IN, NEW_FAILED };   /* (appupdate.h's) */
+enum { ASK_NOTHING, ASK_CHECK, ASK_INSTALL };
 
 typedef struct {
     int view;
@@ -27,12 +29,14 @@ typedef struct {
     char say[80];
     uint32_t say_until;
     int quit;
+    int news, news_at, ask;       /* a newer version: how that stands, how much of it is here (%); what main.c is to do */
+    char version[32], newer[32], why[200];
     uint32_t now;
 } App;
 extern App app;
 
 #define NMAIN 15
-#define NMENU 6
+#define NMENU 7
 extern const uint8_t main_item[NMAIN][2];     /* a param, and its column */
 #define NDEEP (NPARAM)
 extern const uint8_t deep_row[NDEEP];
@@ -45,5 +49,6 @@ void app_key(int key, int down, uint32_t now);
 void app_stick(int s, float x, float y);
 void app_tick(uint32_t now);                  /* often; does its work every TICK_MS */
 void app_save(void);
+int app_offer(void);                          /* show that there is an update, unless something is going on; 1: shown */
 int app_synth(void);                          /* is what is chosen (the first of it) played as a synth? */
 int app_one(void);                            /* the unit the numbers shown are from (0..3), -1 none */

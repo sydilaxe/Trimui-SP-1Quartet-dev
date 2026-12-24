@@ -15,10 +15,16 @@ echo performance > $CPU/cpu0/cpufreq/scaling_governor 2>/dev/null
 export LD_LIBRARY_PATH="$LD_LIBRARY_PATH:/usr/lib"
 
 # export QUARTET_JOYMAP=A=1,B=0     # another firmware's button numbers
+# export QUARTET_UPDATE=0           # don't look on GitHub for a new version (an update replaces this file)
 
 [ "${SYSINFO:-1}" != 0 ] && [ -x ./sysinfo.sh ] && ./sysinfo.sh start "$APP"
 
-./"$APP" > log.txt 2>&1
+# exit status 75: the app has just updated itself, so start the new version
+while :; do
+    ./"$APP" > log.txt 2>&1
+    [ $? -eq 75 ] || break
+done
+sync
 
 [ -x ./sysinfo.sh ] && ./sysinfo.sh stop "$APP"
 

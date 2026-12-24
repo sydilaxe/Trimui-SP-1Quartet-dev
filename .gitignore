@@ -1,1 +1,3 @@
 build/
+third_party/mbedtls/
+third_party/mbedtls.tar.bz2

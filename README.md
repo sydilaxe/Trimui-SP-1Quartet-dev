@@ -7,8 +7,7 @@ into the SP-1s so they keep them on their own.
 
 The SP-1s need none of it: they make all the sound, each out of its own jack, and their faders and buttons go on working.
 
-> **Not yet run on a real Brick Pro.** (The SP-1 firmware has been played on one SP-1, on its own.) It builds for the Brick Pro and is tested against the SP-1 firmware's own
-> code on a desktop (`make test`). Keep the volume low the first time.
+> It has been run on a Brick Pro with two SP-1s and a nanoKEY Studio. Keep the volume low the first time.
 
 ![The front page](docs/front.png)
 
@@ -43,7 +42,7 @@ Only the front panel is used. The bottom line of each page says what its buttons
 | X / B | up / down. On every SP-1 at once each moves from where it was, so they stay different |
 | A | the edit page |
 | START | the chosen SP-1s off, or back on. F1+START: drone or synth |
-| MENU | sounds, macros, setup, quit |
+| MENU | sounds, macros, setup, drone or synth, keys off, update, quit |
 
 The red mark on a fader is where the sticks have it; the white cap is where it is set.
 
@@ -107,8 +106,18 @@ then turn the eight knobs, slide across and then up the X/Y pad, and press the e
 one to the next by itself. (If the pad sends both of its directions at once, learn those two one at a time, sliding
 straight.) By USB only: Bluetooth is not used.
 
+## Updates
+
+A few seconds after it starts, with Wi-Fi on, Quartet asks GitHub for this repository's latest release (five times at
+most, a minute apart). If it is newer it says so, once nothing is held or being recorded: **A** gets it and starts it, **B**
+leaves it for later (MENU, UPDATE). Your sounds and settings are never touched, and a download that breaks off changes
+nothing. `QUARTET_UPDATE=0` in `launch.sh` turns the looking off.
+
+To release: set `QUARTET_VERSION` in `src/update.h`, then push a tag of the same number, `v0.1.0`, or run the workflow with
+it. The package's name and its `Quartet/` folder must stay as they are.
+
 ## Building
 
-`make` (needs zig: `pip install ziglang==0.14.1`), `make package`, `make test`.
+`make` (needs zig: `pip install ziglang==0.14.1`), `make package`, `make test`, `make update-test`.
 GPL-3.0-or-later. `lib/brickio` is from [Brickio](https://github.com/sydilaxe/Brickio-dev); `third_party/quartet` is the
 firmware's code (MIT), used by the tests.

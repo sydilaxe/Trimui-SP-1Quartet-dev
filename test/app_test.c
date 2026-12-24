@@ -286,6 +286,13 @@ int main(int c, char **a)
       nn = 0; { char q[1400]; snprintf(q, sizeof q, "sed -i '/^0 7[0-9] /d' '%s/sounds/%s.txt'", dir, sound[f].name); nn = system(q); }
       hold_keys(0); sounds_play(f, 1); run(800); check(!nn && units_get(0, 0, CC_SUSTAIN) == 127 && units_get(0, 0, CC_ATTACK) == 96, "one from before the envelopes: a drone's swell"); sounds_delete(f);
       { int was_sel = app.sel; while (app.view != V_MAIN) press(K_MENU_); while (app.sel != 1) press(K_RIGHT_); press(K_A_); deep_at(PR_VELOCITY, 0); presses(K_X_, 5); deep_at(PR_DECAY, 0); shot("10-envelope"); press(K_A_); while (app.sel != was_sel) press(K_RIGHT_); } }
+    /* an update */
+    { while (app.view != V_MAIN) press(K_MENU_); run(3000); strcpy(app.version, "0.1.0"); strcpy(app.newer, "0.2.0"); app.news = NEW_THERE;
+      app_key(K_Y_, 1, t); for (n = 0, i = 0; i < 200; i++) { run(20); n |= app_offer(); } check(!n && app.view == V_MAIN, "an update: not in the middle of something"); app_key(K_Y_, 0, t);
+      for (i = 0; i < 200 && !app_offer(); i++) run(20);
+      check(app.view == V_UPDATE && i > 60, "offered when it is quiet"); app_key(K_A_, 1, t); app_key(K_A_, 0, t); check(!app.ask, "an A meant for the page before: not taken"); run(1000); shot("16-update"); press(K_A_); check(app.ask == ASK_INSTALL, "A: get it"); app.ask = 0;
+      app.news = NEW_COMING; app.news_at = 60; press(K_B_); check(app.view == V_UPDATE, "it is let finish"); shot("17-getting"); app.news = NEW_FAILED; strcpy(app.why, "update check: cannot reach api.github.com, name or service not known, and so on and so on"); shot("18-failed"); press(K_B_); check(app.view == V_MAIN, "B: later");
+      app.news = NEW_CURRENT; press(K_MENU_); app.menu = 5; press(K_A_); check(app.view == V_UPDATE && app.ask == ASK_CHECK, "from the menu: looks"); app.ask = app.news = app.menu = 0; press(K_MENU_); }
     /* a loop, layers over it on other settings */
     { int was[3] = {play.pair[0], play.pair[1], play.layout}, p2; float cl, ch, x; play.layout = L_ALL; play.pair[0] = 0; play.pair[1] = 1; app_key(K_F2_, 1, t); run(900); if (play.motion) press(K_F2_); if (play.motion == M_OVER) press(K_F2_); if (play.motion) { app_key(K_F2_, 1, t); run(900); } app_key(K_F2_, 0, t); check(play.motion == M_IDLE && !play.layers, "F2 held: stopped");
 #define SPAN(ms) for (cl = 9, ch = -9, i = 0; i < (ms) / 20; i++) { run(20); x = s[0].lean(CUTOFF); cl = fminf(cl, x); ch = fmaxf(ch, x); }

@@ -1,13 +1,61 @@
 name: test
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Publish a release with this tag (v0.1.0). Empty: only build and test"
+        required: false
+        default: ""
+env:
+  RELEASE_TAG: ${{ inputs.release_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '' }}
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: A release's tag is the source's version
+        run: |
+          v=$(make -s version)
+          [ -z "$RELEASE_TAG" ] || [ "$RELEASE_TAG" = "v$v" ] ||
+            { echo "::error::the tag is $RELEASE_TAG but src/update.h says $v"; exit 1; }
       - run: make test
-      - run: pip install ziglang==0.14.1 && make package ZIG="python3 -m ziglang"
+      - run: make update-test
+      - run: pip install ziglang==0.14.1 && make -j4 package ZIG="python3 -m ziglang"
+      - name: The package
+        run: |
+          m=build/Quartet-mustardos.muxapp
+          for f in quartet launch.sh mux_launch.sh wake_screen.sh sysinfo.sh glyph/quartet.svg LICENSE LICENSE-mbedtls.txt cacert.pem VERSION; do
+            unzip -Z1 $m | grep -qx "Quartet/$f" || { echo "::error::no $f"; exit 1; }
+          done
+          test "$(unzip -p $m Quartet/VERSION)" = "$(make -s version)"
+          (cd build && sha256sum Quartet-mustardos.muxapp > Quartet-mustardos.muxapp.sha256)
       - uses: actions/upload-artifact@v4
         with:
           name: Quartet-mustardos
-          path: build/Quartet-mustardos.muxapp
+          path: |
+            build/Quartet-mustardos.muxapp
+            build/Quartet-mustardos.muxapp.sha256
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Quartet-mustardos
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c Quartet-mustardos.muxapp.sha256
+          files="Quartet-mustardos.muxapp Quartet-mustardos.muxapp.sha256"
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" $files --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$RELEASE_TAG" $files --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Quartet $RELEASE_TAG" --notes-file .github/release-notes.md --latest
+          fi

@@ -16,8 +16,10 @@
 
 #include "app.h"
 #include "brick_input.h"
+#include "https.h"
 #include "midi.h"
 #include "ui.h"
+#include "update.h"
 
 /* ---- MIDI: brickio's thread reads, this one takes it */
 
@@ -73,6 +75,8 @@ static void take(void)
             units_rx(c.dev, c.b, c.n);
     }
 }
+
+_Static_assert(NEW_THERE == UP_AVAILABLE && NEW_FAILED == UP_FAILED && NEW_CHECKING == UP_CHECKING && NEW_COMING == UP_INSTALLING, "app.h's are appupdate.h's");
 
 /* ---- the screen */
 
@@ -155,6 +159,44 @@ static void present(void)
         make_screen(1);
 }
 
+/* ---- a newer version, from GitHub: looked for a few times, a minute apart, once Wi-Fi may be up */
+
+static void updates(Uint32 now)
+{
+    static int tries, set, offered;
+    static Uint32 next = 6000, done;
+    const char *e = getenv("QUARTET_UPDATE");
+    const int off = e && *e == '0';
+    const UpdateStatus *s = update_status();
+    if (!off && tries < 5 && (Sint32)(now - next) >= 0 && (s->state == UP_IDLE || s->state == UP_CHECK_FAILED)) {
+        tries++;
+        next = now + 60000;
+        app.ask = ASK_CHECK;
+    }
+    if (app.ask && !set++) {
+        update_setup(&quartet_release);
+        if (https_init("Quartet/" QUARTET_VERSION " (TrimUI Brick)", "cacert.pem"))
+            fprintf(stderr, "update: no certificates, so no HTTPS\n");
+    }
+    if (app.ask == ASK_CHECK)
+        update_check_start();
+    else if (app.ask == ASK_INSTALL)
+        update_install_start(".");
+    app.ask = ASK_NOTHING;
+    if (app.news != s->state) {
+        app.news = s->state;
+        snprintf(app.newer, sizeof app.newer, "%s", s->latest);
+        snprintf(app.why, sizeof app.why, "%s", s->err);
+        fprintf(stderr, "update: state %d, latest %s %s\n", app.news, app.newer, app.news == NEW_NO_CHECK || app.news == NEW_FAILED ? app.why : "");
+        done = now;
+    }
+    app.news_at = s->progress;
+    if (app.news == NEW_THERE && !offered)
+        offered = app.view == V_UPDATE || app_offer();
+    if (app.news == NEW_IN && now - done > 1200)
+        app.quit = 1;
+}
+
 static volatile sig_atomic_t stop;
 static void on_stop(int s) { stop = 1; }
 
@@ -187,6 +229,8 @@ int main(void)
     bi_open_joysticks();
     units_init(&io);
     app_init(data && *data ? data : "data");
+    snprintf(app.version, sizeof app.version, "%s", QUARTET_VERSION);
+    fprintf(stderr, "quartet %s\n", QUARTET_VERSION);
     wake_type = SDL_RegisterEvents(1);
     if (wake_type == (Uint32)-1)
         wake_type = 0;
@@ -218,6 +262,7 @@ int main(void)
         take();
         now = SDL_GetTicks();
         app_tick(now);
+        updates(now);
         if (now - drawn >= 40) {              /* 25 a second; the leans go on between */
             drawn = now;
             present();
@@ -239,5 +284,5 @@ int main(void)
     app_save();
     midi_stop();
     SDL_Quit();
-    return 0;
+    return app.news == NEW_IN ? RELAUNCH_STATUS : 0;      /* launch.sh starts the new version */
 }
