@@ -66,3 +66,4 @@ int sp1_note(int v) { return west_note_now(v); }
 int sp1_voice(int v) { return west_voice_on(v) != 0; }
 int sp1_shown(void) { return shown; }
 int sp1_kept(void) { return kept; }
+int sp1_filter(int v) { return v < 0 ? west_filter_now() : west_voice_filter_now(v); }

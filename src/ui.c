@@ -173,21 +173,21 @@ static void unit_face(int u)
     if (item == 0)
         cursor(x + 7, y + 30, FW - SW - 14, 44);
     put_fit(&F_BIG, &F_MID, x + 14, y + 32, FW - SW - 26, INK, sounds_label(u));
-    for (i = 1; i < 5; i++) {
-        int p = main_item[i][0], yy = y + 82 + (i - 1) * 27;
+    for (i = 1; i < 6; i++) {
+        int p = main_item[i][0], yy = y + 78 + (i - 1) * 25;
         if (item == i)
-            cursor(x + 7, yy - 3, FW - SW - 14, 28);
+            cursor(x + 7, yy - 2, FW - SW - 14, 26);
         put(&F_SMALL, x + 14, yy, FAINT, param[p].name);
         param_text(u, p, 0, t, sizeof t);
-        put_right(&F_MID, x + FW - SW - 14, yy - 1, INK, t);
+        put_right(width(&F_MID, t) > 112 ? &F_SMALL : &F_MID, x + FW - SW - 14, yy - 1, INK, t);
     }
 
     /* the faders: the white cap where it is set, the line where the sticks have it now */
     for (i = 0; i < 4; i++) {
-        int cx = x + 30 + i * 47, top = y + 206, h = 170, cc = CC_FOLD + i, v = units_get(u, 0, cc);
+        int cx = x + 30 + i * 47, top = y + 212, h = 166, cc = CC_FOLD + i, v = units_get(u, 0, cc);
         float now = here_now(u, 0, cc);
         int hot = recent && !q->touched_bank && q->touched_cc == cc;
-        if (item == 5 + i)
+        if (item == 6 + i)
             cursor(cx - 22, top - 10, 44, h + 48);
         rbox((float)cx - 9, (float)top, 18, (float)h, 9, SLOT, 0);
         if (v >= 0) {
@@ -205,7 +205,7 @@ static void unit_face(int u)
     /* the voices: a light (how open it is) over a button (on, pressed in) */
     for (i = 0; i < 4; i++) {
         int cx = x + 30 + i * 47, by = y + 462, on = units_get(u, 0, CC_ON + i) >= 64, m = q->meter[i];
-        if (item == 9 + i)
+        if (item == 10 + i)
             cursor(cx - 22, by - 42, 44, 124);
         disc((float)cx, (float)by - 22, 6, 0x4A4B49u, 0);
         if (m > 1)
@@ -329,7 +329,7 @@ static void deep(void)
     for (r = 0; r < 17; r++) {
         int k = app.top + r, p = deep_row[k];
         y = 82 + r * 37;
-        if (k == 13 || k == 19 || k == 26)
+        if (k == 14 || k == 20 || k == 27)
             box(40, y - 3, 890, 1, EDGE);
         put(&F_MID, 42, y + 3, k == app.row ? RED : INK, param[p].name);
         for (c = 0; c < 5; c++) {

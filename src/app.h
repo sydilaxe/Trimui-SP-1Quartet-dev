@@ -31,7 +31,7 @@ typedef struct {
 } App;
 extern App app;
 
-#define NMAIN 13
+#define NMAIN 14
 extern const uint8_t main_item[NMAIN][2];     /* a param, and its column */
 #define NDEEP (NPARAM)
 extern const uint8_t deep_row[NDEEP];

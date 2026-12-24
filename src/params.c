@@ -22,10 +22,12 @@ const Param param[NPARAM] = {
     {"PACE", CC_PACE, K_LEVEL, U},        {"DRIFT", CC_DRIFT, K_LEVEL, U},
     {"EBB", CC_EBB, K_LEVEL, U},          {"PINGS", CC_PINGS, K_LEVEL, U},
     {"LOW CUT", CC_LOWCUT, K_LEVEL, U},   {"HIGH CUT", CC_HIGHCUT, K_LEVEL, U},
+    {"FILTER", CC_FILTER, K_FILTER, U | V},
 };
 const char *const patch_name[8] = {"SINE", "FOLD", "HOLLOW", "REED", "GLASS", "BRASS", "TIDAL", "GROWL"};
 static const char *const RATIO[8] = {"1/2", "1", "3/2", "2", "5/2", "3", "4", "5"};
 static const char *const WAVE[4] = {"SINE", "TRIANGLE", "SQUARE", "SAW"};
+static const char *const FILTER[8] = {"LOW", "SOFT LOW", "BAND", "WIDE BAND", "SOFT HIGH", "HIGH", "NOTCH", "PHASE"};
 static const char *const CHORD[4] = {"FIFTHS", "MINOR", "HARMONIC", "SUS"};
 
 int param_at(int p, int col, int *bank, int *cc)
@@ -60,6 +62,7 @@ void param_step(int u, int p, int col, int d, int big)
         return;
     switch (k) {
     case K_WAVE: v = col ? (v + d + 5) % 5 : (v + d + 4) % 4; break;
+    case K_FILTER: v = col ? (v + d + 9) % 9 : (v + d + 8) % 8; break;
     case K_CHORD: v = (v + d + 4) % 4; break;
     case K_ROOT: v = clip(v + d, 26, 62); break;
     case K_ON: v = d > 0 ? 127 : 0; break;
@@ -84,7 +87,7 @@ void param_plain(int u, int p, int col)
     if (!param_at(p, col, &b, &c))
         return;
     switch (param[p].kind) {
-    case K_SOUND: case K_CHORD: case K_WAVE: case K_NOTE: break;
+    case K_SOUND: case K_CHORD: case K_WAVE: case K_FILTER: case K_NOTE: break;
     case K_ON: return;
     case K_ROOT: v = 38; break;
     case K_RATIO: v = 24; break;
@@ -112,6 +115,7 @@ void param_value_text(int p, int col, int v, char *out, int n)
         return;
     switch (param[p].kind) {
     case K_WAVE: snprintf(out, (size_t)n, "%s", col ? (v ? WAVE[(v - 1) & 3] : "=") : WAVE[v & 3]); break;
+    case K_FILTER: snprintf(out, (size_t)n, "%s", col ? (v ? FILTER[(v - 1) & 7] : "=") : FILTER[v & 7]); break;
     case K_CHORD: snprintf(out, (size_t)n, "%s", CHORD[v & 3]); break;
     case K_ROOT: note_text(v, out, n); break;
     case K_ON: snprintf(out, (size_t)n, v >= 64 ? "ON" : "OFF"); break;

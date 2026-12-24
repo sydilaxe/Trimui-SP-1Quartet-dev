@@ -18,7 +18,7 @@ typedef struct {
     void (*audio)(float *, float *, int);
     void (*fader)(int, float);
     float (*get)(int), (*lean)(int);
-    int (*note)(int), (*voice)(int), (*shown)(void), (*kept)(void);
+    int (*note)(int), (*voice)(int), (*shown)(void), (*kept)(void), (*filter)(int);
 } Sp1;
 #define NS 5
 static Sp1 s[NS];
@@ -111,7 +111,7 @@ int main(int c, char **a)
         snprintf(p, sizeof p, "./build/sp1_%d.so", i);
         if (!(s[i].so = dlopen(p, RTLD_NOW | RTLD_LOCAL))) { printf("%s\n", dlerror()); return 1; }
 #define GET(f) *(void **)&s[i].f = dlsym(s[i].so, "sp1_" #f)
-        GET(on); GET(rx); GET(run); GET(audio); GET(fader); GET(get); GET(lean); GET(note); GET(voice); GET(shown); GET(kept);
+        GET(on); GET(rx); GET(run); GET(audio); GET(fader); GET(get); GET(lean); GET(note); GET(voice); GET(shown); GET(kept); GET(filter);
         s[i].on(ID[i], from, &s[i]);
     }
 
@@ -209,6 +209,19 @@ int main(int c, char **a)
     for (ok = 1, i = 0; i < 83; i++) ok &= fabsf(s[0].get(i) - all[i]) < 0.6f / 127.0f + 0.001f || i >= 12 + 0;
     for (i = 0; i < 83; i++) if (fabsf(s[0].get(i) - all[i]) > 0.012f) { ok = 0; printf("  setting %d: %f was %f\n", i, s[0].get(i), all[i]); }
     check(ok && s[0].note(2) == 52, "the set back: SP-1 1 as it was, its note too"); check(!strcmp(sounds_label(1), sound[k].name), "and called by its name");
+    /* the filter's kind: the unit's on the front page, a voice's on the edit page, in a sound, in one from before */
+    press(K_MENU_); while (app.view != V_MAIN) press(K_MENU_);
+    { int f0, b0, was_sel = app.sel; while (app.sel != 1) press(K_RIGHT_);
+      item(PR_FILTER, 0); presses(K_X_, 2); run(100); check(s[0].filter(-1) == 2 && s[1].filter(-1) == 0, "the filter's kind: SP-1 1's alone");
+      presses(K_B_, 3); run(100); check(s[0].filter(-1) == 7, "round");
+      press(K_A_); deep_at(PR_FILTER, 2); presses(K_X_, 5); run(100); check(s[0].filter(1) == 4 && s[0].filter(0) == -1, "a voice's own"); shot("3-deep");
+      press(K_MENU_); n = nsound; f0 = sounds_store(-1, 1); f0 = sounds_rename(f0, "KINDS"); check(nsound == n + 1 && f0 >= 0, "saved");
+      units_set(0, 0, CC_FILTER, 1); units_set(0, 2, CC_FILTER, 0); run(200); sounds_play(f0, 1); run(800); check(s[0].filter(-1) == 7 && s[0].filter(1) == 4, "a sound has it");
+      snprintf(p, sizeof p, "%s/sounds", dir); { char q[1400]; snprintf(q, sizeof q, "sed -i '/^[0-9]* 84 /d' '%s'/KINDS.txt", p); check(system(q) == 0, "made old"); }
+      sounds_play(f0, 1); run(800); check(s[0].filter(-1) == 0 && s[0].filter(1) == -1, "a sound from before there were kinds: LOW");
+      b0 = unit[0].val[0][CC_FILTER]; unit[0].val[0][CC_FILTER] = -1; units_set(0, 0, CC_FILTER, 3); run(100); check(s[0].filter(-1) == 0, "an SP-1 with no kinds: left alone"); unit[0].val[0][CC_FILTER] = (int16_t)b0;
+      sounds_delete(f0); while (app.sel != was_sel) press(K_RIGHT_); }
+    press(K_MENU_); press(K_A_);
     /* one sound onto SP-1 3, then into its first slot, for use on its own */
     presses(K_RIGHT_, 3); check(app.sel == 3, "SP-1 3");
     for (i = 0; strcmp(sound[i].name, "AMBER 1"); i++) {}

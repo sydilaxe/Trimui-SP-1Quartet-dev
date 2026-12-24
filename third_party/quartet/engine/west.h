@@ -85,14 +85,21 @@ void west_wave(int w);                   /* the voices' waveform, WAVE_ */
 int west_wave_now(void);
 void west_voice_wave(int v, int w);       /* voice v's own waveform, WAVE_, or -1: the unit's */
 int west_voice_wave_now(int v);
+/* the filter's kind: LOW, SOFT LOW, BAND, WIDE BAND, SOFT HIGH, HIGH, NOTCH, PHASE */
+#define WEST_NFILTER 8
+void west_filter(int k);
+int west_filter_now(void);
+void west_voice_filter(int v, int k);    /* voice v's own, or -1: the unit's */
+int west_voice_filter_now(int v);
+const char *west_filter_name(int k);
 void west_patch(int i);                  /* a starting point for pages 1 and 2, the FM ratios and the waveform,
                                           * every voice's timbre the unit's again; wraps */
 int west_patch_now(void);
 const char *west_patch_name(int i);
 
-/* the whole sound, to keep and to bring back: every setting, the chord, root, waveforms and notes (not leans). Brought
+/* the whole sound, to keep and to bring back: every setting, the chord, root, waveforms, filters and notes (not leans). Brought
  * back, the voices sounding stay on; with none, PLAY starts the ones that were */
-#define WEST_SOUND 180u
+#define WEST_SOUND 185u
 uint32_t west_keep(uint8_t *b);          /* its length, WEST_SOUND */
 int west_bring(const uint8_t *b, uint32_t n);   /* 0: not a sound of ours, nothing changed */
 

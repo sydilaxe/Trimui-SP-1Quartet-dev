@@ -62,7 +62,7 @@ static void cc_out(int u, int ch, int cc, int v)
 
 void units_set(int u, int bank, int cc, int v)
 {
-    if (!units_here(u) || v < 0 || v > 127 || unit[u].val[bank][cc] == v)
+    if (!units_here(u) || v < 0 || v > 127 || unit[u].val[bank][cc] == v || (cc == CC_FILTER && unit[u].val[bank][cc] < 0))   /* (a firmware from before the filter's kinds has none) */
         return;
     unit[u].val[bank][cc] = (int16_t)v;
     if (!bank && cc == CC_CHORD)  /* (a chord takes the voices' own notes back) */

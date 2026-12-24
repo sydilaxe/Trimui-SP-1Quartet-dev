@@ -51,9 +51,10 @@ The red mark on a fader is where the sticks have it; the white cap is where it i
 
 ![The edit page](docs/edit.png)
 
-Every setting of the SP-1, and of each of its four voices. A voice's timbre is its distance from the unit's (`=`: the
+Every setting of the SP-1, and of each of its four voices, the filter's kind too: LOW, SOFT LOW, BAND, WIDE BAND, SOFT
+HIGH, HIGH, NOTCH or PHASE (it needs SP-1 firmware that has them). A voice's timbre is its distance from the unit's (`=`: the
 same). SELECT puts a setting back to plain. These have no fader on the SP-1: FINE, FOLD MOVE and GATE, and a voice's own
-MORPH, SYMMETRY, FEEDBACK, CROSS, DRIVE and note.
+MORPH, SYMMETRY, FEEDBACK, CROSS, DRIVE, filter and note.
 
 ## Sounds
 

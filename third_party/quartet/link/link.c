@@ -9,6 +9,7 @@
 #define CC_DEEP 12                       /* 12..18: MORPH, FEEDBACK, CROSS, DRIVE, FINE, FOLDMOVE, GATE */
 #define CC_PAGES 20                      /* 20..31: pages 1 to 3, fader by fader */
 #define CC_VOICE_ON 80                   /* 80..83 */
+#define CC_FILTER 84
 #define CC_WAVE 85
 #define CC_CHORD 86
 #define CC_PATCH 87
@@ -28,8 +29,8 @@
 #define LEAN_VOICE_CH 6                  /* 6..9: leans on voice 1's timbre, voice 2's ... */
 #define VOICE_CH 10                      /* 10..13: voice 1's timbre, voice 2's ... */
 
-enum { S_PATCH, S_KEPT, S_WAVE, S_CHORD, S_ROOT, S_VOLUME, S_ON, S_VWAVE = S_ON + WEST_NV, S_NOTE = S_VWAVE + WEST_NV,
-       S_SET = S_NOTE + WEST_NV };
+enum { S_PATCH, S_KEPT, S_WAVE, S_CHORD, S_ROOT, S_VOLUME, S_ON, S_FILTER = S_ON + WEST_NV, S_VWAVE, S_VFILTER = S_VWAVE + WEST_NV,
+       S_NOTE = S_VFILTER + WEST_NV, S_SET = S_NOTE + WEST_NV };
 _Static_assert(W_VOICE == 12 && W_OWN == 28, "the CC numbers follow west.h's settings");
 #define NS (S_SET + W_NSET)
 /* a voice's timbre has the unit's numbers for the same things: T_FOLD, T_FM, T_CUTOFF, T_RESONANCE, T_SYMMETRY and
@@ -53,10 +54,14 @@ static int cc_of(int s)
     static const uint8_t ONE[S_ON] = {CC_PATCH, CC_KEPT, CC_WAVE, CC_CHORD, CC_ROOT, CC_VOLUME};
     if (s < S_ON)
         return ONE[s];
-    if (s < S_VWAVE)
+    if (s < S_FILTER)
         return CC_VOICE_ON + s - S_ON;
-    if (s < S_NOTE)
+    if (s == S_FILTER)
+        return CC_FILTER;
+    if (s < S_VFILTER)
         return CC_WAVE;
+    if (s < S_NOTE)
+        return CC_FILTER;
     if (s < S_SET)
         return CC_NOTE;
     s -= S_SET;
@@ -88,10 +93,14 @@ static int value_of(int s)
     case S_VOLUME: return (io->volume(-1) * 127 + 10) / 20;
     default: break;
     }
-    if (s < S_VWAVE)
+    if (s < S_FILTER)
         return west_voice_on(s - S_ON) ? 127 : 0;
-    if (s < S_NOTE)
+    if (s == S_FILTER)
+        return west_filter_now();
+    if (s < S_VFILTER)
         return west_voice_wave_now(s - S_VWAVE) + 1;
+    if (s < S_NOTE)
+        return west_voice_filter_now(s - S_VFILTER) + 1;
     if (s < S_SET)
         return west_note_now(s - S_NOTE) < 0 ? 0 : west_note_now(s - S_NOTE);
     s -= S_SET;
@@ -146,11 +155,15 @@ static void control(int ch, int cc, int val)
         west_root(val - west_root_now());
     } else if (s == S_VOLUME) {
         (void)io->volume((val * 20 + 63) / 127);
-    } else if (s < S_VWAVE) {
+    } else if (s == S_FILTER) {
+        west_filter(val);
+    } else if (s < S_FILTER) {
         if ((val >= 64) != (west_voice_on(s - S_ON) != 0))
             west_track(s - S_ON);
-    } else if (s < S_NOTE) {
+    } else if (s < S_VFILTER) {
         west_voice_wave(s - S_VWAVE, val - 1);   /* (0: the unit's) */
+    } else if (s < S_NOTE) {
+        west_voice_filter(s - S_VFILTER, val - 1);
     } else if (s < S_SET) {
         west_note(s - S_NOTE, val ? val : -1);
     } else {

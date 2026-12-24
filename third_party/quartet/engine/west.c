@@ -109,7 +109,7 @@ static const struct {
 
 static struct {
     float set[W_NSET], lean[W_NSET];
-    int chord, root, wave, patch, own_wave[NV], note[NV];
+    int chord, root, wave, patch, own_wave[NV], note[NV], filter, own_filter[NV];
     uint32_t since[NV], turn;            /* when each voice was given its note */
     uint8_t on, kept;
 } st;
@@ -130,7 +130,9 @@ typedef struct {
     float fb, m1, m2, cross, drive;      /* the modulator's feedback and last two; CROSS; DRIVE */
     float env, gate;                     /* the swell, and the gate with everything on it */
     float idx, k, s, wet, al, ar;   /* where the last block's ramps ended */
-    float G, G4, res, q, z[4];             /* the filter: its coefficients, its four poles */
+    float G, G4, res, q, z[4];
+    int8_t mode, turning;               /* the filter's kind; blocks left of a change of it */
+    float tap[5], comp;                 /* and how much it takes of its way in and each pole */             /* the filter: its coefficients, its four poles */
     float ratio;                            /* its FM ratio, gliding */
 } voice_t;
 static voice_t vo[NV];
@@ -297,19 +299,39 @@ INL void tone(voice_t *v, osc_t *o, const float *prev, const int first, const in
     o->m2 = m2;
 }
 
+/* the filter's kinds, as the Oberheim Xpander gets them from this chip: its way in and its four poles, added up. comp:
+ * the way in grows with resonance (that is what keeps the lows level), so a kind that lets the highs by is turned down
+ * by 1 / (1 + comp * resonance) */
+static const struct { const char *name; float tap[5], comp; } KIND[WEST_NFILTER] = {
+    {"LOW",      {0, 0, 0, 0, 1}, 0.0f},        /* 24 dB an octave */
+    {"SOFT LOW", {0, 0, 1, 0, 0}, 0.15f},       /* 12 */
+    {"BAND",     {0, 0, 4, -8, 4}, 0.75f},      /* 12 each side */
+    {"WIDE BAND", {0, 2, -2, 0, 0}, 0.4f},      /* 6 each side */
+    {"SOFT HIGH", {1, -2, 1, 0, 0}, 0.8f},      /* 12 */
+    {"HIGH",     {1, -4, 6, -4, 1}, 0.8f},      /* 24 */
+    {"NOTCH",    {1, -2, 2, 0, 0}, 0.5f},
+    {"PHASE",    {1, -4, 12, -16, 8}, 0.5f},    /* four all-pass stages against the dry: two notches */
+};
+#define TURNING 8                        /* blocks a change of kind takes, some 40 ms */
+#define TURN WEST_NFILTER
+
 /* four trapezoidal poles; the resonance amplifier takes the difference between what goes in and what comes out, so the
  * passband stays as loud as resonance rises; the loop solved at once, with the amplifier's bend as it was a sample ago
  * (tanh u / u as (15 + uu) / (15 + 6uu)); out by the gate and the place */
-static void poles(voice_t *v, float dG, float dres, float ddrive, float dal, float dar, float *l, float *r)
+INL void poles(voice_t *v, const int kind, float dG, float dres, float ddrive, float dal, float dar, float *l, float *r)
 {
     float vG = v->G, vres = v->res, vd = v->drive, gl = v->al, gr = v->ar, q = v->q;
+    float t0 = v->tap[0], t1 = v->tap[1], t2 = v->tap[2], t3 = v->tap[3], t4 = v->tap[4];
+    const float each = kind == TURN ? 1.0f / (float)(N * v->turning) : 0.0f, *to = KIND[v->mode].tap;
+    const float d0 = (to[0] - t0) * each, d1 = (to[1] - t1) * each, d2 = (to[2] - t2) * each, d3 = (to[3] - t3) * each,
+                d4 = (to[4] - t4) * each;
     float a = v->G4, da = v->G + dG * (float)N;
     float z1 = v->z[0], z2 = v->z[1], z3 = v->z[2], z4 = v->z[3];
     uint32_t i;
     da *= da;
     da = (da * da - a) * (1.0f / (float)N);
     for (i = 0; i < N; i++) {
-        float x = pair(buf[i] * vd), h, t, n, d;
+        float x = pair(buf[i] * vd), h, t, n, d, w, y1, y2, y3;
         vG += dG;
         vres += dres;
         h = 1.0f - vG;
@@ -321,18 +343,36 @@ static void poles(voice_t *v, float dG, float dres, float ddrive, float dal, flo
         q = d * t * (1.0f / RES_SIZE);
         q = q * q;
         vd += ddrive;
+        w = x;
         t = vG * (x - z1);
-        x = t + z1;
-        z1 = x + t;
-        t = vG * (x - z2);
-        x = t + z2;
-        z2 = x + t;
-        t = vG * (x - z3);
-        x = t + z3;
-        z3 = x + t;
-        t = vG * (x - z4);
+        y1 = t + z1;
+        z1 = y1 + t;
+        t = vG * (y1 - z2);
+        y2 = t + z2;
+        z2 = y2 + t;
+        t = vG * (y2 - z3);
+        y3 = t + z3;
+        z3 = y3 + t;
+        t = vG * (y3 - z4);
         x = t + z4;
         z4 = x + t;
+        switch (kind) {                  /* (KIND's sums, worked out: a constant here) */
+        case 0: break;
+        case 1: x = y2; break;
+        case 2: x = 4.0f * (y2 - y3 - y3 + x); break;
+        case 3: x = 2.0f * (y1 - y2); break;
+        case 4: x = w - y1 - y1 + y2; break;
+        case 5: x = w + x - 4.0f * (y1 + y3) + 6.0f * y2; break;
+        case 6: x = w + 2.0f * (y2 - y1); break;
+        case 7: x = w - 4.0f * y1 + 12.0f * y2 - 16.0f * y3 + 8.0f * x; break;
+        default:
+            x = t0 * w + t1 * y1 + t2 * y2 + t3 * y3 + t4 * x;
+            t0 += d0;
+            t1 += d1;
+            t2 += d2;
+            t3 += d3;
+            t4 += d4;
+        }
         buf[i] = x;
         gl += dal;
         gr += dar;
@@ -344,6 +384,13 @@ static void poles(voice_t *v, float dG, float dres, float ddrive, float dal, flo
     v->z[2] = z3;
     v->z[3] = z4;
     v->G4 = a;
+    if (kind == TURN) {
+        v->tap[0] = t0;
+        v->tap[1] = t1;
+        v->tap[2] = t2;
+        v->tap[3] = t3;
+        v->tap[4] = t4;
+    }
     v->q = q;
 }
 
@@ -427,6 +474,13 @@ static void voice(int n, uint32_t on, int wave, float *l, float *r)
     drive = 0.25f * (1.0f + 6.5f * DRIVE * DRIVE);        /* the chip's mixer at 25 mV p.p. to 190 */
     amp = 0.92f * loud * own[V_LEVEL] * own[V_LEVEL];
     amp *= 1.0f / (1.0f + 1.6f * DRIVE * DRIVE);
+    i = (uint32_t)(st.own_filter[n] < 0 ? st.filter : st.own_filter[n]);
+    if ((int)i != v->mode) {
+        v->mode = (int8_t)i;
+        v->turning = TURNING;
+    }
+    v->comp += v->turning ? (KIND[i].comp - v->comp) / (float)v->turning : KIND[i].comp - v->comp;
+    amp *= 1.0f / (1.0f + v->comp * res);
     fb = FEEDBACK * FEEDBACK * 0.55f * 683565275.576f;       /* to 1.1 radians, on the last two's sum */
     cross = CROSS * CROSS * 12.0f * 683565275.576f;          /* (what is sent is a quarter size) */
     pan = 0.25f * PI * (1.0f + un_side * (2.0f * own[V_PAN] - 1.0f));
@@ -495,7 +549,13 @@ static void voice(int n, uint32_t on, int wave, float *l, float *r)
                 vw += dwet;
             }
         }
-        poles(v, dG, dres, ddrive, dal, dar, l, r);
+        switch (v->turning ? TURN : v->mode) {
+#define A_KIND(k) case k: poles(v, k, dG, dres, ddrive, dal, dar, l, r); break;
+        A_KIND(0) A_KIND(1) A_KIND(2) A_KIND(3) A_KIND(4) A_KIND(5) A_KIND(6) A_KIND(7) A_KIND(TURN)
+        }
+        if (v->turning && --v->turning == 0)
+            for (i = 0; i < 5; i++)
+                v->tap[i] = KIND[v->mode].tap[i];
         /* what bends the next voice, if it wants it: this one as it left the filter, as loud as its gate */
         {
             int m = (n + 1) % NV;
@@ -730,6 +790,7 @@ void west_init(void)
         vo[i].pm = rnd(&rng);
         vo[i].o[0].tab = vo[i].o[0].next = vo[i].o[1].tab = vo[i].o[1].next = tsine;
         vo[i].drive = 0.25f;
+        vo[i].tap[4] = 1.0f;             /* LOW */
         st.note[i] = -1;
         for (k = 0; k < (int)N; k++)
             sent[i][k] = 0.0f;
@@ -845,6 +906,15 @@ void west_wave(int w)
         st.wave = w;
     waves();
 }
+void west_filter(int k) { st.filter = k >= 0 && k < WEST_NFILTER ? k : st.filter; }
+int west_filter_now(void) { return st.filter; }
+void west_voice_filter(int v, int k)
+{
+    if (v >= 0 && v < NV && k >= -1 && k < WEST_NFILTER)
+        st.own_filter[v] = k;
+}
+int west_voice_filter_now(int v) { return v >= 0 && v < NV ? st.own_filter[v] : -1; }
+const char *west_filter_name(int k) { return k >= 0 && k < WEST_NFILTER ? KIND[k].name : ""; }
 void west_voice_wave(int v, int w)
 {
     if (v >= 0 && v < NV && w >= -1 && w < WEST_NWAVE)
@@ -859,7 +929,8 @@ void west_patch(int i)
     i = i < 0 ? WEST_NPATCH - 1 : i >= WEST_NPATCH ? 0 : i;
     st.patch = i;
     for (k = 0; k < NV; k++)
-        st.own_wave[k] = -1;
+        st.own_wave[k] = st.own_filter[k] = -1;
+    st.filter = 0;
     for (k = W_OWN; k < W_OWN + WEST_NOWN * NV; k++)
         west_set(k, 0.5f);
     for (k = W_DEEP; k < W_NSET; k++)
@@ -874,8 +945,9 @@ int west_patch_now(void) { return st.patch; }
 const char *west_patch_name(int i) { return i >= 0 && i < WEST_NPATCH ? PATCH[i].name : "?"; }
 
 /* a sound: which layout, how many settings, each of them in 32768ths (low byte first), then the small numbers */
-#define SOUND 1
-_Static_assert(W_NSET == 83 && WEST_SOUND == 2 + 2 * W_NSET + 12, "a new layout: a new SOUND");
+#define SOUND 2
+#define SOUND_1 (WEST_SOUND - 1 - NV)    /* the first kind had no filters: LOW */
+_Static_assert(W_NSET == 83 && WEST_SOUND == 2 + 2 * W_NSET + 17, "a new layout: a new SOUND");
 uint32_t west_keep(uint8_t *b)
 {
     int i;
@@ -894,24 +966,29 @@ uint32_t west_keep(uint8_t *b)
         *b++ = (uint8_t)(st.own_wave[i] + 1);
     for (i = 0; i < NV; i++)
         *b++ = (uint8_t)(st.note[i] + 1);
+    *b++ = (uint8_t)st.filter;
+    for (i = 0; i < NV; i++)
+        *b++ = (uint8_t)(st.own_filter[i] + 1);
     return WEST_SOUND;
 }
 int west_bring(const uint8_t *b, uint32_t n)
 {
     const uint8_t *t = b + 2 + 2 * W_NSET;
     int i;
-    if (n != WEST_SOUND || b[0] != SOUND || b[1] != W_NSET || t[0] >= WEST_NCHORD || t[1] < WEST_ROOT_LO || t[1] > WEST_ROOT_HI ||
-        t[2] >= WEST_NWAVE)
+    if (!((n == WEST_SOUND && b[0] == SOUND) || (n == SOUND_1 && b[0] == 1)) || b[1] != W_NSET || t[0] >= WEST_NCHORD || t[1] < WEST_ROOT_LO || t[1] > WEST_ROOT_HI ||
+        t[2] >= WEST_NWAVE || (b[0] == SOUND && t[12] >= WEST_NFILTER))
         return 0;
     for (i = 0; i < W_NSET; i++)
         west_set(i, (float)(b[2 + 2 * i] | b[3 + 2 * i] << 8) * (1.0f / 32768.0f));
     st.chord = t[0];
     st.root = t[1];
     st.wave = t[2];
+    st.filter = b[0] == SOUND ? t[12] : 0;
     st.kept = t[3] & 0x0F ? t[3] & 0x0F : 0x0F;
     for (i = 0; i < NV; i++) {
         st.own_wave[i] = t[4 + i] <= WEST_NWAVE ? t[4 + i] - 1 : -1;
         st.note[i] = t[8 + i] > WEST_NOTE_LO && t[8 + i] <= WEST_NOTE_HI + 1 ? t[8 + i] - 1 : -1;
+        st.own_filter[i] = b[0] == SOUND && t[13 + i] <= WEST_NFILTER ? t[13 + i] - 1 : -1;
     }
     waves();
     notes();
