@@ -138,16 +138,19 @@ void link_init(const struct link_io *i, uint32_t u)
 static void control(int ch, int cc, int val)
 {
     int s, k;
-    for (s = 0; s < NS && (cc_of(s) != cc || ch_of(s) != ch); s++)
-        ;
+    if (ch == 0 && cc == CC_PEDAL) {
+        west_pedal(val >= 64);
+        return;
+    }
     if (ch == 0 && cc == CC_ALL_OFF) {
+        west_pedal(0);
         for (k = 0; k < WEST_NV; k++)
             if (west_voice_on(k))
                 west_track(k);
         return;
     }
-    if (ch == 0 && cc == CC_PEDAL)
-        west_pedal(val >= 64);
+    for (s = 0; s < NS && (cc_of(s) != cc || ch_of(s) != ch); s++)
+        ;
     if (s == NS)
         return;
     if (s == S_PATCH) {
@@ -257,8 +260,8 @@ static void sysex(uint8_t b)
     sx_n = -1;
 }
 
-/* keys. On a voice's channel (11 to 14), its own: sounding while held. On 1 to 6, the unit shares them out itself: a key
- * swells a voice in, and again lets it go */
+/* keys. On a voice's channel (11 to 14), its own: sounding while held. On 1 to 6, the unit shares them out itself
+ * (west_key) */
 static void key(int ch, int note, int vel)       /* vel 0: let go */
 {
     int v = ch - VOICE_CH;

@@ -15,17 +15,21 @@ static char dir[400];
 
 typedef struct { uint8_t bank, cc, val; } Set;
 #define MAXSET 120
-static struct { Set s[MAXSET]; int n, at; } wait_[NU];
-static struct { uint32_t id; char name[NAMELEN]; int patch; } label[NU];
+typedef struct { Set s[MAXSET]; int n, at; } Wait;
+typedef struct { uint32_t id; char name[NAMELEN]; int patch; } Label;
+static Wait wait_[NU];              /* what is still to be sent */
+static Label label[NU];
 #define NSLOTNAME 64              /* (sixteen SP-1s' worth) */
 static struct { uint32_t id; int slot; char name[NAMELEN]; } slotname[NSLOTNAME];
 static int nslotname;
 
-/* everything a sound is, in the order it must go: the chord first (it takes the voices' notes back) */
+/* the envelope, and what it is in a sound from before there were any: a drone's swell */
 static const uint8_t PLAYS[5] = {CC_ATTACK, CC_DECAY, CC_SUSTAIN, CC_RELEASE, CC_VELOCITY}, PLAIN[5] = {96, 96, 127, 107, 64};
+/* everything a sound is, in the order it must go: the chord first (it takes the voices' notes back) */
 static int keys(Set *k)
 {
-    static const uint8_t U[] = {CC_CHORD, CC_ROOT, CC_WAVE, CC_FILTER}, T[] = {CC_FOLD, CC_FM, CC_CUTOFF, CC_RESONANCE, CC_SYMMETRY, CC_WAVE, CC_NOTE, CC_FILTER};
+    static const uint8_t U[] = {CC_CHORD, CC_ROOT, CC_WAVE, CC_FILTER},
+                         T[] = {CC_FOLD, CC_FM, CC_CUTOFF, CC_RESONANCE, CC_SYMMETRY, CC_WAVE, CC_NOTE, CC_FILTER};
     int n = 0, i, b;
 #define ADD(ba, c) (k[n].bank = (uint8_t)(ba), k[n].cc = (uint8_t)(c), k[n++].val = 0)
     for (i = 0; i < 4; i++) ADD(0, U[i]);
@@ -117,36 +121,42 @@ void sounds_init(const char *d)
     qsort(sound, (size_t)nsound, sizeof sound[0], by_name);
 }
 
+/* a number an older sound may not have, at what it was then */
+static void unless(Wait *w, int bank, int cc, int val)
+{
+    int k;
+    for (k = 0; k < w->n; k++)
+        if (w->s[k].bank == bank && w->s[k].cc == cc)
+            return;
+    if (w->n < MAXSET)
+        w->s[w->n++] = (Set){(uint8_t)bank, (uint8_t)cc, (uint8_t)val};
+}
+
+static void call(int u, const char *name)
+{
+    label[u].id = unit[u].id;
+    label[u].patch = units_get(u, 0, CC_PATCH);
+    strcpy(label[u].name, name);
+}
+
 int sounds_play(int i, int sel)
 {
     int u, ok = 0;
     if (i < 0 || i >= nsound)
         return 0;
     for (u = 0; u < NU; u++) {
-        int n, b, p;
+        Wait *w = &wait_[u];
+        int k;
         if ((sel && sel != u + 1) || !units_here(u))
             continue;
-        if (!read_sound(sound[i].name, u % sound[i].parts, wait_[u].s, &n) || !n)
+        if (!read_sound(sound[i].name, u % sound[i].parts, w->s, &w->n) || !w->n)
             continue;
-        for (b = 0; b < BANKS; b++) {     /* (one saved before the filter had kinds: LOW) */
-            int k, has = 0;
-            for (k = 0; k < n; k++)
-                has |= wait_[u].s[k].bank == b && wait_[u].s[k].cc == CC_FILTER;
-            if (!has && n < MAXSET)
-                wait_[u].s[n++] = (Set){(uint8_t)b, CC_FILTER, 0};
-        }
-        for (p = 0; p < 5; p++) {         /* (or before the envelopes: a drone's swell) */
-            int k, has = 0;
-            for (k = 0; k < n; k++)
-                has |= !wait_[u].s[k].bank && wait_[u].s[k].cc == PLAYS[p];
-            if (!has && n < MAXSET)
-                wait_[u].s[n++] = (Set){0, PLAYS[p], PLAIN[p]};
-        }
-        wait_[u].n = n;
-        wait_[u].at = 0;
-        label[u].id = unit[u].id;
-        label[u].patch = units_get(u, 0, CC_PATCH);
-        strcpy(label[u].name, sound[i].name);
+        for (k = 0; k < BANKS; k++)
+            unless(w, k, CC_FILTER, 0);
+        for (k = 0; k < 5; k++)
+            unless(w, 0, PLAYS[k], PLAIN[k]);
+        w->at = 0;
+        call(u, sound[i].name);
         ok = 1;
     }
     return ok;
@@ -215,11 +225,8 @@ int sounds_store(int i, int sel)
     }
     sound[i].parts = parts;
     for (u = 0; u < NU; u++)
-        if ((!sel || sel == u + 1) && units_here(u)) {
-            label[u].id = unit[u].id;
-            label[u].patch = units_get(u, 0, CC_PATCH);
-            strcpy(label[u].name, nm);
-        }
+        if ((!sel || sel == u + 1) && units_here(u))
+            call(u, nm);
     return i;
 }
 
@@ -267,6 +274,8 @@ void sounds_tick(void)
     int u;
     for (u = 0; u < NU; u++) {
         int left = 24;            /* (a unit takes 128 in 10 ms; a hub shares) */
+        if (!units_here(u))       /* (gone in the middle: it comes back as it is) */
+            wait_[u].n = wait_[u].at = 0;
         while (left && wait_[u].at < wait_[u].n) {
             Set s = wait_[u].s[wait_[u].at++];
             if (units_get(u, s.bank, s.cc) == s.val)
@@ -275,6 +284,15 @@ void sounds_tick(void)
             left--;
         }
     }
+}
+void sounds_swap(int a, int b)
+{
+    Wait w = wait_[a];
+    Label l = label[a];
+    wait_[a] = wait_[b];
+    wait_[b] = w;
+    label[a] = label[b];
+    label[b] = l;
 }
 int sounds_busy(int u) { return units_here(u) && wait_[u].at < wait_[u].n; }
 

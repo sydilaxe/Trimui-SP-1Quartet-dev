@@ -12,7 +12,7 @@
 
 App app;
 static PadNav nav;
-static int held[NKEY], f1_used;
+static int held[NKEY];
 static char conf[460];
 static uint32_t ticked, dirty;
 
@@ -98,7 +98,6 @@ void app_init(const char *data)
     int at;
     memset(&app, 0, sizeof app);
     memset(held, 0, sizeof held);
-    f1_used = 0;
     ticked = dirty = 0;
     pn_init(&nav);
     play_init();
@@ -162,6 +161,8 @@ static void reorder(int d)
     if (a < 0 || b < 0 || b >= NU)
         return;
     units_swap(a, b);
+    sounds_swap(a, b);
+    play_swap(a, b);
     app.sel = b + 1;
     play.chosen = b;
     changed();
@@ -309,12 +310,10 @@ static void act(const PnAction *a, int key)
     switch (app.view) {
     case V_MAIN:
         if (a->kind == PN_MOVE) {
-            if (a->dx && held[K_F1_]) {
-                f1_used = 1;
+            if (a->dx && held[K_F1_])
                 reorder(a->dx);
-            } else if (a->dx) {
+            else if (a->dx)
                 choose(a->dx);
-            }
             app.item = (app.item + a->dy + NMAIN) % NMAIN;
         } else if (d) {
             EACH(u)
@@ -329,12 +328,10 @@ static void act(const PnAction *a, int key)
         break;
     case V_DEEP:
         if (a->kind == PN_MOVE) {
-            if (a->dx && held[K_F1_]) {
-                f1_used = 1;
+            if (a->dx && held[K_F1_])
                 choose(a->dx);
-            } else {
+            else
                 app.col = clip(app.col + a->dx, 0, NVOICE);
-            }
             app.row = (app.row + a->dy + NDEEP) % NDEEP;
         } else if (d) {
             EACH(u)

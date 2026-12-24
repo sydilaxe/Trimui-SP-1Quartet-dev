@@ -53,6 +53,7 @@ void play_motion(void);                                    /* record, loop, stop
 void play_midi(uint8_t st, uint8_t d1, uint8_t d2);        /* from a keyboard */
 void play_onoff(int u);                                    /* every voice off, or back on; -1: all units */
 void play_keys_off(void);
+void play_swap(int a, int b);                              /* two units changed places */
 void play_save(FILE *f);
 void play_load(const char *key, const char *rest);
 float play_now(int u, int bank, int cc);                   /* the lean there, -1..1 */

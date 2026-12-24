@@ -34,8 +34,10 @@ static int xy_on;
 static float want[NU][BANKS][CELLS], is[NU][BANKS][CELLS];
 static float mstick[NMACRO];
 
-static struct { int note, key, waits; uint32_t age; } voice[NU][NVOICE];   /* key: what sounds it, -1 nothing of ours;
-                                                              * waits: let go, but for the pedal */
+typedef struct { int note, key, waits; uint32_t age; } Voice;   /* key: what sounds it, -1 nothing of ours; waits: let go,
+                                                           * but for the pedal */
+static Voice voice[NU][NVOICE];
+static uint8_t were[NU];                                  /* the voices START brings back */
 static int pedal;
 static uint32_t clock_;
 
@@ -65,7 +67,8 @@ void play_init(void)
     pedal = 0;
     for (u = 0; u < NU; u++)
         for (v = 0; v < NVOICE; v++)
-            voice[u][v].key = -1, voice[u][v].waits = 0;
+            voice[u][v] = (Voice){.key = -1};
+    memset(were, 0, sizeof were);
 }
 
 /* ---- the leans */
@@ -240,7 +243,6 @@ float play_now(int u, int bank, int cc) { return cc >= 12 && cc < 32 ? is[u][ban
 
 void play_onoff(int only)
 {
-    static uint8_t were[NU];
     int u, v, any = 0;
     for (u = 0; u < NU; u++)
         for (v = 0; v < NVOICE; v++)
@@ -362,9 +364,22 @@ static void pedalled(int down)
             if (voice[u][v].waits && voice[u][v].key >= 0)
                 quiet(u, v);
 }
+void play_swap(int a, int b)
+{
+    uint8_t w = were[a];
+    int v;
+    were[a] = were[b];
+    were[b] = w;
+    for (v = 0; v < NVOICE; v++) {
+        Voice t = voice[a][v];
+        voice[a][v] = voice[b][v];
+        voice[b][v] = t;
+    }
+}
 void play_keys_off(void)
 {
     int u, v;
+    pedal = 0;                    /* (or a keyboard pulled out with it down would leave it so) */
     for (u = 0; u < NU; u++)
         for (v = 0; v < NVOICE; v++)
             if (voice[u][v].key >= 0)
@@ -416,7 +431,7 @@ void play_midi(uint8_t st, uint8_t d1, uint8_t d2)
     if (play.learn >= 0) {
         int k = play.learn;
         if (k < B_PAD1) {
-            if (type != 0xB0 || d1 >= 120)
+            if (type != 0xB0 || d1 >= 120 || d1 == 64)    /* (the pedal is no knob) */
                 return;
             if (!seen[ch][d1]) {
                 seen[ch][d1] = 1;

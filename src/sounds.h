@@ -18,6 +18,7 @@ int sounds_rename(int i, const char *to);          /* its number now, -1: taken,
 int sounds_delete(int i);
 void sounds_tick(void);                            /* sends what waits, a little at a time */
 int sounds_busy(int u);
+void sounds_swap(int a, int b);                    /* two units changed places */
 const char *sounds_label(int u);                   /* the name of what a unit plays */
 void sounds_kept(int u, int slot);                 /* its sound went into its slot: a slot's label from here */
 const char *sounds_slot_label(int u, int slot);    /* "" not known */

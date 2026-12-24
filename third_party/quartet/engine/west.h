@@ -101,7 +101,6 @@ void west_filter(int k);
 int west_filter_now(void);
 void west_voice_filter(int v, int k);    /* voice v's own, or -1: the unit's */
 int west_voice_filter_now(int v);
-const char *west_filter_name(int k);
 void west_patch(int i);                  /* a starting point for pages 1 and 2, the FM ratios and the waveform,
                                           * every voice's timbre the unit's again; wraps */
 int west_patch_now(void);

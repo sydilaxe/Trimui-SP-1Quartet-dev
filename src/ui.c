@@ -329,7 +329,7 @@ static void deep(void)
     for (r = 0; r < 17; r++) {
         int k = app.top + r, p = deep_row[k];
         y = 82 + r * 37;
-        if (k == 14 || k == 20 || k == 26 || k == 33)
+        if (p == PR_ATTACK || p == PR_ON || p == PR_SLOPES || p == PR_SOUND)   /* (a group's first) */
             box(40, y - 3, 890, 1, EDGE);
         put(&F_MID, 42, y + 3, k == app.row ? RED : INK, param[p].name);
         for (c = 0; c < 5; c++) {

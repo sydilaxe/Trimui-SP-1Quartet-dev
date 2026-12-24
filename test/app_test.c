@@ -245,7 +245,7 @@ int main(int c, char **a)
     press(K_MENU_); presses(K_DOWN_, 2); press(K_A_); while (app.trow != T_BIND) press(K_DOWN_);
     press(K_A_); check(play.learn == 0, "learning");
     for (i = 0; i < 10; i++) { key(0xB0, 20 + i, 10); key(0xB0, 20 + i, 11); check(play.learn == i, "a nudge isn't a turn"); key(0xB0, 20 + i, 40); }
-    shot("7-setup");
+    shot("7-setup"); 
     for (i = 0; i < 8; i++) { key(0x99, 36 + i, 90); key(0x89, 36 + i, 0); }
     check(play.learn == -1 && play.bind[B_MACRO1].num == 20 && play.bind[B_CHORD].num == 43, "ten knobs and eight pads, one after another"); press(K_MENU_);
     key(0xB0, 20, 127); run(4000); check(s[0].lean(CUTOFF) > 0.35f && s[3].lean(FOLD) > 0.15f, "knob 1: BRIGHTEN, on every SP-1");
@@ -267,6 +267,11 @@ int main(int c, char **a)
     play.keys = KEYS_STACK; key(0x90, 50, 90); check(on_count() == 4 && s[0].voice(0) + s[0].voice(1) + s[0].voice(2) + s[0].voice(3) == 1, "stacked: one on each"); key(0x80, 50, 0);
     play.keys = KEYS_ZONES; key(0x90, 48, 90); key(0x90, 72, 90); n = 0; for (k = 0; k < 4; k++) n += s[0].voice(k) * 1 + s[3].voice(k) * 10; check(n == 11, "zones: low on SP-1 1, high on SP-1 4"); key(0x80, 48, 0); key(0x80, 72, 0);
     play.keys = KEYS_ONE; play.chosen = 2; key(0x90, 55, 90); n = 0; for (k = 0; k < 4; k++) n += s[2].voice(k); check(n == 1 && on_count() == 1, "one: only the chosen"); key(0x80, 55, 0);
+    /* two SP-1s changing places with a key held, and a sound's name */
+    { int was_sel = app.sel, f; play.keys = KEYS_ONE; play.chosen = 0; f = sounds_store(0, 1); while (app.view != V_MAIN) press(K_MENU_); while (app.sel != 1) press(K_RIGHT_); key(0x90, 57, 90);
+      app_key(K_F1_, 1, t); press(K_RIGHT_); check(app.sel == 2 && !strcmp(sounds_label(1), sound[f].name), "changing places: its sound's name goes with it"); key(0x80, 57, 0); check(on_count() == 0, "and a held key still lets go"); press(K_LEFT_); app_key(K_F1_, 0, t);
+      while (app.sel != was_sel) press(K_RIGHT_); }
+    key(0xB0, 64, 127); play_keys_off(); key(0x90, 57, 90); key(0x80, 57, 0); check(on_count() == 0, "KEYS OFF lets the pedal go too");
     /* the envelope and velocity, the pedal */
     { float hard, soft; int f, nn; play.chosen = 0;
       units_set(0, 0, CC_ATTACK, 0); units_set(0, 0, CC_SUSTAIN, 127); units_set(0, 0, CC_RELEASE, 40); units_set(0, 0, CC_VELOCITY, 127); units_set(0, 0, CC_SLOPES, 0); run(1500);
