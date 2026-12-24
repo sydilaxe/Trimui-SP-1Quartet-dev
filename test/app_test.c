@@ -1,0 +1,278 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The whole app but its window, against one to four SP-1s running the firmware's code. With a folder as its second
+ * argument it also leaves pictures of the pages there. */
+#include <dlfcn.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "app.h"
+#include "ui.h"
+
+enum { FOLD, FM, CUTOFF, RESONANCE };     /* the engine's settings 0..3 (west.h) */
+typedef struct {
+    void *so;
+    void (*on)(uint32_t, void (*)(const uint8_t *, int, void *), void *);
+    void (*rx)(const uint8_t *, int);
+    void (*run)(uint32_t);
+    void (*audio)(float *, float *, int);
+    void (*fader)(int, float);
+    float (*get)(int), (*lean)(int);
+    int (*note)(int), (*voice)(int), (*shown)(void), (*kept)(void);
+} Sp1;
+#define NS 5
+static Sp1 s[NS];
+static const uint32_t ID[NS] = {0xA1B2C3D4u, 0x00000042u, 0xFFFFFFFFu, 0x80000001u, 0x12345678u};
+/* the ports: which unit is in each; -1 a keyboard */
+static int plug[MAXPORT], nplug, fails, lost;
+static const char *dir, *shots;
+static uint32_t t = 1000;
+
+static void check(int ok, const char *w) { printf("%s %s\n", w, ok ? "ok" : "FAIL"); fails += !ok; }
+static int count(void) { return nplug; }
+static int name(int k, char *o, int n)
+{
+    if (k >= nplug) return 0;
+    if (plug[k] < 0) snprintf(o, (size_t)n, "nanoKEYStudio");
+    else snprintf(o, (size_t)n, plug[k] ? "Quartet_%d" : "Quartet", plug[k]);
+    return 1;
+}
+typedef struct { uint8_t b[4]; int n, u; } Out;
+static Out q[60000];
+static int nq;
+static int send_(int k, const uint8_t *b, int n)
+{
+    if (k < 0 || k >= nplug) { lost++; return 0; }
+    if (plug[k] >= 0) s[plug[k]].rx(b, n);
+    return 1;
+}
+static void from(const uint8_t *b, int n, void *ud)
+{
+    if (nq == 60000) { lost++; return; }
+    memcpy(q[nq].b, b, (size_t)n);
+    q[nq].n = n;
+    q[nq++].u = (int)((Sp1 *)ud - s);
+}
+static void deliver(void)
+{
+    int i, k;
+    for (i = 0; i < nq; i++)
+        for (k = 0; k < nplug; k++)
+            if (plug[k] == q[i].u) units_rx(k, q[i].b, q[i].n);
+    nq = 0;
+}
+static void run(int ms)
+{
+    int i, k;
+    static float l[256], r[256];
+    for (i = 0; i < ms; i += 10) {
+        t += 10;
+        for (k = 0; k < NS; k++) {
+            if (i % 40 == 0) s[k].audio(l, r, 256);
+            s[k].run(t);
+        }
+        deliver();
+        app_tick(t);
+    }
+}
+static void press(int k) { app_key(k, 1, t); run(20); app_key(k, 0, t); run(20); }
+static void presses(int k, int n) { while (n--) press(k); }
+static void key(int st, int a, int b) { uint8_t m[3] = {(uint8_t)st, (uint8_t)a, (uint8_t)b}; int k; for (k = 0; k < nplug; k++) if (plug[k] < 0) units_rx(k, m, 3); run(20); }
+static void start(void) { UnitsIo io = {count, name, send_, play_midi}; units_init(&io); app_init(dir); }
+static void shot(const char *nm)
+{
+    static uint32_t px[UI_W * UI_H];
+    char p[500]; FILE *f; int i;
+    memset(px, 0, sizeof px);
+    ui_draw(px, UI_W);
+    for (i = 0; i < UI_W * UI_H; i++) if (px[i] >> 24 != 255) { check(0, "every pixel opaque"); break; }
+    if (!shots) return;
+    snprintf(p, sizeof p, "%s/%s.ppm", shots, nm);
+    if (!(f = fopen(p, "wb"))) return;
+    fprintf(f, "P6 %d %d 255\n", UI_W, UI_H);
+    for (i = 0; i < UI_W * UI_H; i++) { fputc(px[i] >> 16 & 255, f); fputc(px[i] >> 8 & 255, f); fputc(px[i] & 255, f); }
+    fclose(f);
+}
+static void item(int param, int col) { while (main_item[app.item][0] != param || main_item[app.item][1] != col) press(K_DOWN_); }
+static void deep_at(int p, int col) { while (deep_row[app.row] != p) press(K_DOWN_); while (app.col < col) press(K_RIGHT_); while (app.col > col) press(K_LEFT_); }
+static void sound_row(int r) { while (app.srow != r) press(K_DOWN_); }
+static int on_count(void) { int n = 0, i, v; for (i = 0; i < nplug; i++) if (plug[i] >= 0) for (v = 0; v < 4; v++) n += s[plug[i]].voice(v); return n; }
+static float level(int k) { return s[k].get(CUTOFF) * 127.0f; }
+
+int main(int c, char **a)
+{
+    char p[600];
+    int i, k, ok, n;
+    dir = c > 1 ? a[1] : "build/test-data";
+    shots = c > 2 ? a[2] : NULL;
+    snprintf(p, sizeof p, "rm -rf '%s'", dir);
+    if (system(p)) return 1;
+    for (i = 0; i < NS; i++) {
+        snprintf(p, sizeof p, "./build/sp1_%d.so", i);
+        if (!(s[i].so = dlopen(p, RTLD_NOW | RTLD_LOCAL))) { printf("%s\n", dlerror()); return 1; }
+#define GET(f) *(void **)&s[i].f = dlsym(s[i].so, "sp1_" #f)
+        GET(on); GET(rx); GET(run); GET(audio); GET(fader); GET(get); GET(lean); GET(note); GET(voice); GET(shown); GET(kept);
+        s[i].on(ID[i], from, &s[i]);
+    }
+
+    /* ---- none, one, four, five */
+    start(); run(200); shot("0-none"); check(units_count() == 0, "no SP-1: nothing, no harm");
+    presses(K_A_, 2); press(K_X_); press(K_START_);
+    plug[0] = 0; nplug = 1; run(1500);
+    check(units_count() == 1 && unit[0].id == ID[0], "one SP-1: found");
+    for (n = 0, i = 0; i < NPARAM; i++) for (k = 0; k < 5; k++) { int b, cc; if (param_at(i, k, &b, &cc)) n += units_get(0, b, cc) < 0; }
+    check(n == 0, "every setting of it known");
+    shot("1-one");
+    plug[1] = 1; plug[2] = -1; plug[3] = 2; plug[4] = 3; nplug = 5; run(2500);
+    check(units_count() == 4 && unit[0].id == ID[0] && unit[1].id == ID[1] && unit[2].id == ID[2] && unit[3].id == ID[3], "three more and a keyboard: each its own place");
+    plug[5] = 4; nplug = 6; run(1500);
+    check(units_count() == 4 && units_spare() == 1, "a fifth: left alone");
+    nplug = 5; run(1500);
+
+    /* ---- which one is which */
+    n = s[1].shown(); press(K_RIGHT_); press(K_RIGHT_);
+    check(app.sel == 2 && s[1].shown() == n + 1 && s[2].shown() == 0, "choosing SP-1 2 flashes its lights, no other's");
+    app_key(K_F1_, 1, t); press(K_RIGHT_); app_key(K_F1_, 0, t);
+    check(app.sel == 3 && unit[2].id == ID[1] && unit[1].id == ID[2], "F1 and right: it changes places");
+    run(2500);
+    /* the hub pulled and everything back in other ports, the app started again */
+    nplug = 0; run(300); check(units_count() == 0 && app.sel == 0, "all pulled out");
+    plug[0] = 3; plug[1] = 1; plug[2] = 0; plug[3] = 2; plug[4] = -1; nplug = 5; run(2500);
+    check(unit[0].id == ID[0] && unit[1].id == ID[2] && unit[2].id == ID[1] && unit[3].id == ID[3] && units_count() == 4, "other ports: the same places");
+    app_save(); start(); run(2500);
+    check(unit[0].id == ID[0] && unit[1].id == ID[2] && unit[2].id == ID[1] && unit[3].id == ID[3] && units_count() == 4, "the app started again: the same places");
+    units_swap(1, 2); run(100);
+    check(unit[1].id == ID[1], "back in order");
+
+    /* ---- the simple controls */
+    item(PR_CUTOFF, 0);
+    s[1].fader(CUTOFF, 0.5f); run(100);
+    float was[4]; for (i = 0; i < 4; i++) was[i] = level(i);
+    presses(K_B_, 3); run(100);
+    for (ok = 1, i = 0; i < 4; i++) ok &= fabsf(level(i) - was[i] + 3) < 0.7f;
+    check(ok, "ALL: each cutoff down three from where it was");
+    press(K_RIGHT_); presses(K_B_, 2);
+    check(fabsf(level(0) - was[0] + 5) < 0.7f && fabsf(level(1) - was[1] + 3) < 0.7f, "SP-1 1 alone");
+    app_key(K_B_, 1, t); run(2000); app_key(K_B_, 0, t); check(level(0) < 30, "held: it runs");
+    item(PR_SOUND, 0); press(K_X_); check(!strcmp(sounds_label(0), "FOLD") && fabsf(s[0].get(FOLD) - 0.45f) < 0.01f, "the next patch");
+    presses(K_B_, 2); check(!strcmp(sounds_label(0), "GROWL"), "round past the empty slots");
+    item(PR_ON, 2); press(K_X_); check(s[0].voice(1) && !s[0].voice(0), "voice 2 on"); press(K_B_); check(!s[0].voice(1), "and off");
+    press(K_LEFT_); press(K_START_); run(300); check(app.sel == 0 && on_count() == 16, "START: every voice of every SP-1");
+    run(1500); s[2].fader(FOLD, 0.62f); run(60); check(unit[2].touched == 0 ? 0 : app.now - unit[2].touched < 200, "a hand on SP-1 3's fader: seen");
+
+    /* ---- the sticks */
+    app_stick(0, 0, 1); run(4000);
+    for (ok = 1, i = 0; i < 4; i++) ok &= fabsf(s[i].lean(CUTOFF) - 0.25f) < 0.01f;
+    check(ok, "left stick up: every cutoff leans a quarter");
+    was[2] = s[2].get(CUTOFF); s[2].fader(CUTOFF, 0.3f); run(200);
+    check(fabsf(s[2].get(CUTOFF) - 0.3f) < 0.01f && fabsf(s[2].lean(CUTOFF) - 0.25f) < 0.01f, "the fader goes on setting it underneath");
+    app_stick(1, 0.6f, -0.5f); run(3000); shot("2-four");
+    app_key(K_F1_, 1, t); run(4000); check(fabsf(s[0].lean(CUTOFF) - 1.0f) < 0.02f, "F1 held: all the way"); app_key(K_F1_, 0, t); run(4000);
+    press(K_Y_); app_stick(0, 0, 0); app_stick(1, 0, 0); run(4000); check(fabsf(s[0].lean(CUTOFF) - 0.25f) < 0.01f, "Y: it stays");
+    app_stick(0, 0, 1); run(4000); check(fabsf(s[0].lean(CUTOFF) - 0.5f) < 0.02f, "and the stick goes on from there");
+    app_stick(0, 0, 0); press(K_Y_); run(6000); check(s[0].lean(CUTOFF) == 0, "Y again: let go, back to the fader");
+    press(K_SELECT_); app_stick(0, 0, 1); app_stick(1, 0, -1); run(4000);
+    check(play.layout == L_HALVES && s[0].lean(CUTOFF) > 0.2f && s[1].lean(CUTOFF) > 0.2f && s[2].lean(CUTOFF) < -0.2f && s[3].lean(CUTOFF) < -0.2f, "TWO EACH");
+    press(K_SELECT_); app_stick(0, -1, 1); app_stick(1, 1, 0); run(5000);
+    check(play.layout == L_PLACE && s[0].lean(FM) > 0.24f && fabsf(s[3].lean(FM)) < 0.01f, "PLACE: the top left corner is SP-1 1");
+    press(K_SELECT_); run(5000); check(s[0].lean(28 + 1) != 0 && s[3].lean(FM) == 0, "VOICE: every SP-1's voice 1");
+    app_stick(0, 0, 0); app_stick(1, 0, 0); press(K_SELECT_); run(5000);
+    /* a loop */
+    press(K_F2_); for (i = 0; i < 100; i++) { app_stick(0, 0, sinf((float)i * 0.0628f)); run(20); } app_stick(0, 0, 0); press(K_F2_);
+    { float lo = 0, hi = 0; for (i = 0; i < 300; i++) { run(20); float x = s[1].lean(CUTOFF); lo = x < lo ? x : lo; hi = x > hi ? x : hi; } check(play.motion == M_LOOP && hi > 0.08f && lo < -0.08f, "a movement, looping by itself"); }
+    press(K_F2_); run(8000); check(s[1].lean(CUTOFF) == 0, "stopped: back to nothing");
+
+    /* ---- the deep page */
+    press(K_RIGHT_); press(K_A_); check(app.view == V_DEEP, "A: the deep page");
+    deep_at(PR_MORPH, 0); app_key(K_X_, 1, t); run(1200); app_key(K_X_, 0, t);
+    deep_at(PR_NOTE, 3); presses(K_X_, 5); check(s[0].note(2) == 52, "voice 3 a note of its own");
+    deep_at(PR_DRIVE, 3); presses(K_X_, 10); press(K_DOWN_); press(K_UP_); shot("3-deep");
+    { int b, cc; param_at(PR_DRIVE, 3, &b, &cc); check(units_get(0, b, cc) == 74 && b == 3, "voice 3's own drive"); }
+    press(K_SELECT_); check(param_get(0, PR_DRIVE, 3) == 64, "SELECT: plain again"); presses(K_X_, 10);
+    app_key(K_F1_, 1, t); press(K_RIGHT_); app_key(K_F1_, 0, t); check(app.sel == 2 && app.view == V_DEEP, "F1 and right: the next SP-1, still editing");
+    app_key(K_F1_, 1, t); press(K_LEFT_); app_key(K_F1_, 0, t); press(K_A_); check(app.view == V_MAIN && app.sel == 1, "A: closed");
+
+    /* ---- the library */
+    press(K_MENU_); shot("4-menu"); press(K_A_); check(app.view == V_SOUNDS, "MENU, SOUNDS");
+    float want_morph = s[0].get(79 - 3); (void)want_morph;
+    float all[90]; for (i = 0; i < 83; i++) all[i] = s[0].get(i);
+    sound_row(S_NEW); press(K_A_); check(nsound == 1 && sound[0].parts == 1 && app.srow == S_LIB, "SP-1 1's sound saved on the Brick");
+    press(K_X_); check(app.view == V_NAME, "naming it");
+    { const char *w = "AMBER 1"; for (i = 0; i < 12; i++) { char to = i < 7 ? w[i] : ' '; while (app.name[i] != to) press(K_X_); if (i == 6) shot("5-name"); if (i < 11) press(K_RIGHT_); } }
+    press(K_A_); check(app.view == V_SOUNDS && !strcmp(sound[0].name, "AMBER 1"), "named");
+    press(K_LEFT_); sound_row(S_NEW); press(K_A_); check(nsound == 2, "all four saved as a set");
+    for (i = 0; i < nsound && sound[i].parts != 4; i++) {}
+    check(i < nsound, "with four parts"); k = i;
+    /* something else on all of them, then the set */
+    for (i = 0; i < 4; i++) { units_set(i, 0, CC_PATCH, 7); units_set(i, 0, CC_CHORD, 2); units_set(i, 0, CC_ROOT, 45); } run(500);
+    sound_row(S_LIB + k); press(K_A_); run(800);
+    for (ok = 1, i = 0; i < 83; i++) ok &= fabsf(s[0].get(i) - all[i]) < 0.6f / 127.0f + 0.001f || i >= 12 + 0;
+    for (i = 0; i < 83; i++) if (fabsf(s[0].get(i) - all[i]) > 0.012f) { ok = 0; printf("  setting %d: %f was %f\n", i, s[0].get(i), all[i]); }
+    check(ok && s[0].note(2) == 52, "the set back: SP-1 1 as it was, its note too"); check(!strcmp(sounds_label(1), sound[k].name), "and called by its name");
+    /* one sound onto SP-1 3, then into its first slot, for use on its own */
+    presses(K_RIGHT_, 3); check(app.sel == 3, "SP-1 3");
+    for (i = 0; strcmp(sound[i].name, "AMBER 1"); i++) {}
+    sound_row(S_LIB + i); press(K_A_); run(500); check(s[2].note(2) == 52 && fabsf(s[2].get(CUTOFF) - all[CUTOFF]) < 0.012f, "SP-1 1's sound on SP-1 3");
+    sound_row(0); press(K_Y_); run(300); check(s[2].kept() == 1 && s[0].kept() == 0 && !strcmp(sounds_slot_label(2, 0), "AMBER 1"), "Y: in its slot 1");
+    shot("6-sounds");
+    press(K_Y_); check(app.sure && s[2].kept() == 1, "again: it asks first"); run(3500); press(K_Y_); check(app.sure != 0, "too late: asks again"); press(K_Y_); check(!app.sure, "in time: done");
+    /* unplugged, switched off, on: alone */
+    s[2].on(ID[2], from, &s[2]); check(s[2].note(2) == 52 && fabsf(s[2].get(CUTOFF) - all[CUTOFF]) < 0.012f, "SP-1 3 off and on: it starts with it, no Brick");
+    run(2500);
+    sound_row(S_RESET); press(K_A_); check(s[2].kept() == 1, "reset: asks first"); press(K_A_); run(300); check(s[2].kept() == 0 && s[2].note(2) == -1 && !strcmp(sounds_label(2), "SINE"), "reset: as it came");
+    for (i = 0; strcmp(sound[i].name, "AMBER 1"); i++) {}
+    sound_row(S_LIB + i); press(K_SELECT_); check(nsound == 2, "delete: asks"); press(K_SELECT_); check(nsound == 1, "deleted");
+    press(K_MENU_); check(app.view == V_MAIN, "MENU: back");
+    { FILE *f; snprintf(p, sizeof p, "%s/sounds/BAD.txt", dir); f = fopen(p, "w"); fprintf(f, "quartet sound 1\npart\n9 9 9999\n-1 -1 -1\nx\n0 22 500\n0 22 64\n"); fclose(f);
+      snprintf(p, sizeof p, "%s/sounds/JUNK.txt", dir); f = fopen(p, "w"); for (i = 0; i < 5000; i++) fputc(rand() & 255, f); fclose(f); }
+
+    /* ---- a keyboard: learning it, macros, notes */
+    start(); run(2500); check(nsound == 2, "a damaged file doesn't matter"); check(sounds_play(0, 0) == 1, "what can be read of it is"); run(200);
+    press(K_MENU_); presses(K_DOWN_, 2); press(K_A_); while (app.trow != T_BIND) press(K_DOWN_);
+    press(K_A_); check(play.learn == 0, "learning");
+    for (i = 0; i < 10; i++) { key(0xB0, 20 + i, 10); key(0xB0, 20 + i, 11); check(play.learn == i, "a nudge isn't a turn"); key(0xB0, 20 + i, 40); }
+    shot("7-setup");
+    for (i = 0; i < 8; i++) { key(0x99, 36 + i, 90); key(0x89, 36 + i, 0); }
+    check(play.learn == -1 && play.bind[B_MACRO1].num == 20 && play.bind[B_CHORD].num == 43, "ten knobs and eight pads, one after another"); press(K_MENU_);
+    key(0xB0, 20, 127); run(4000); check(s[0].lean(CUTOFF) > 0.35f && s[3].lean(FOLD) > 0.15f, "knob 1: BRIGHTEN, on every SP-1");
+    key(0xB0, 20, 0); key(0xB0, 26, 0); run(4000); check(fabsf(s[1].lean(CUTOFF) + 0.5f) < 0.02f, "the cutoff knob"); key(0xB0, 26, 64);
+    key(0xB0, 29, 127); run(4000); check(s[1].lean(CUTOFF) > 0.4f, "the X/Y pad"); key(0xB0, 29, 64); run(3000);
+    press(K_MENU_); press(K_UP_); press(K_A_); check(app.view == V_MACROS, "the macros' page");
+    press(K_DOWN_); presses(K_X_, 2); press(K_RIGHT_); presses(K_X_, 2); presses(K_RIGHT_, 2); presses(K_X_, 4); shot("8-macros");
+    check(play.macro[0].to[0].unit == 2 && play.macro[0].to[0].amount == 60 && cc_leans(0, play.macro[0].to[0].cc), "a macro's target changed"); press(K_MENU_);
+    /* notes, spread */
+    if (on_count()) press(K_START_);
+    run(200);
+    for (i = 0; i < 4; i++) { key(0x90, 60 + 2 * i, 100); key(0x80, 60 + 2 * i, 0); }
+    for (ok = 1, i = 0; i < 4; i++) for (n = 0, k = 0; k < 4; k++) n += s[i].voice(k), ok &= k < 3 || n == 1;
+    check(ok && on_count() == 4, "four notes: one on each SP-1, and they stay");
+    key(0x90, 62, 100); check(on_count() == 3, "the same key: let go");
+    for (i = 0; i < 20; i++) { key(0x90, 40 + i, 100); } check(on_count() == 16, "more than sixteen: the oldest give way"); shot("9-playing");
+    key(0xB0, 123, 0); run(100); check(on_count() == 0, "all notes off");
+    play.latch = 0; key(0x90, 50, 90); check(on_count() == 1, "held"); key(0x90, 50, 0); check(on_count() == 0, "let go");
+    play.keys = KEYS_STACK; key(0x90, 50, 90); check(on_count() == 4 && s[0].voice(0) + s[0].voice(1) + s[0].voice(2) + s[0].voice(3) == 1, "stacked: one on each"); key(0x80, 50, 0);
+    play.keys = KEYS_ZONES; key(0x90, 48, 90); key(0x90, 72, 90); n = 0; for (k = 0; k < 4; k++) n += s[0].voice(k) * 1 + s[3].voice(k) * 10; check(n == 11, "zones: low on SP-1 1, high on SP-1 4"); key(0x80, 48, 0); key(0x80, 72, 0);
+    play.keys = KEYS_ONE; play.chosen = 2; key(0x90, 55, 90); n = 0; for (k = 0; k < 4; k++) n += s[2].voice(k); check(n == 1 && on_count() == 1, "one: only the chosen"); key(0x80, 55, 0);
+    key(0x99, 37, 90); run(100); check(on_count() == 4 && s[1].voice(0), "a pad: SP-1 2 on");
+    /* the app dies: leans stand up by themselves */
+    play.macro[0].value = 1; run(2000); check(s[1].lean(4) != 0, "leaning");
+    for (i = 0; i < 500; i++) { t += 10; for (k = 0; k < NS; k++) s[k].run(t); } nq = 0;
+    check(s[1].lean(4) == 0 && s[1].voice(0), "the Brick gone: the SP-1s play on, from their faders");
+    run(6000); check(s[1].lean(4) != 0, "and back: it takes up again");
+    check(lost == 0, "nothing sent to nowhere");
+    /* any buttons, in any order */
+    srand(3);
+    for (i = 0; i < 20000; i++) {
+        k = rand() % NKEY;
+        if (app.quit) app.quit = 0;
+        app_key(k, rand() & 1, t);
+        if (rand() % 9 == 0) app_stick(rand() & 1, (float)(rand() % 201 - 100) / 100, (float)(rand() % 201 - 100) / 100);
+        if (rand() % 5 == 0) { t += 10; for (n = 0; n < NS; n++) s[n].run(t); deliver(); app_tick(t); }
+        if (rand() % 400 == 0) { static uint32_t px[UI_W * UI_H]; ui_draw(px, UI_W); }
+        if (rand() % 700 == 0) { nplug = rand() % 6; }
+        if (nsound > 300) break;
+    }
+    check(1, "twenty thousand presses of anything");
+    printf("PASS: %d failed\n", fails);
+    return fails != 0;
+}

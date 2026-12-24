@@ -1,0 +1,339 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* See sounds.h. */
+#include "sounds.h"
+
+#include <ctype.h>
+#include <dirent.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include "params.h"
+
+Sound sound[MAXSOUND];
+int nsound;
+static char dir[400];
+
+typedef struct { uint8_t bank, cc, val; } Set;
+#define MAXSET 120
+static struct { Set s[MAXSET]; int n, at; } wait_[NU];
+static struct { uint32_t id; char name[NAMELEN]; int patch; } label[NU];
+#define NSLOTNAME 64              /* (sixteen SP-1s' worth) */
+static struct { uint32_t id; int slot; char name[NAMELEN]; } slotname[NSLOTNAME];
+static int nslotname;
+
+/* everything a sound is, in the order it must go: the chord first (it takes the voices' notes back) */
+static int keys(Set *k)
+{
+    static const uint8_t U[] = {CC_CHORD, CC_ROOT, CC_WAVE}, T[] = {CC_FOLD, CC_FM, CC_CUTOFF, CC_RESONANCE, CC_SYMMETRY, CC_WAVE, CC_NOTE};
+    int n = 0, i, b;
+#define ADD(ba, c) (k[n].bank = (uint8_t)(ba), k[n].cc = (uint8_t)(c), k[n++].val = 0)
+    for (i = 0; i < 3; i++) ADD(0, U[i]);
+    for (i = CC_FOLD; i <= CC_HIGHCUT; i++) ADD(0, i);
+    for (i = CC_MORPH; i <= CC_GATE; i++) ADD(0, i);
+    for (i = CC_LEVEL; i < CC_LEVEL + 16; i++) ADD(0, i);
+    for (b = 1; b < BANKS; b++) {
+        for (i = 0; i < 7; i++) ADD(b, T[i]);
+        for (i = CC_MORPH; i <= CC_GATE; i++) ADD(b, i);
+    }
+#undef ADD
+    return n;
+}
+
+static void path(char *out, int n, const char *name) { snprintf(out, (size_t)n, "%s/%s.txt", dir, name); }
+static int by_name(const void *a, const void *b) { return strcmp(((const Sound *)a)->name, ((const Sound *)b)->name); }
+
+static int good_name(const char *s)
+{
+    int n = 0;
+    if (*s == ' ')
+        return 0;
+    for (; *s; s++, n++)
+        if (!isupper((unsigned char)*s) && !isdigit((unsigned char)*s) && *s != ' ' && *s != '-')
+            return 0;
+    return n > 0 && n < NAMELEN && s[-1] != ' ';
+}
+static int find(const char *name)
+{
+    int i;
+    for (i = 0; i < nsound; i++)
+        if (!strcmp(sound[i].name, name))
+            return i;
+    return -1;
+}
+
+/* one file: how many parts; with a part's number, that part. Anything out of range is left out */
+static int read_sound(const char *name, int part, Set *out, int *nout)
+{
+    char p[460], line[80];
+    int parts = 0, b, c, v;
+    FILE *f;
+    path(p, sizeof p, name);
+    if (nout)
+        *nout = 0;
+    if (!(f = fopen(p, "r")))
+        return 0;
+    if (!fgets(line, sizeof line, f) || strncmp(line, "quartet sound 1", 15)) {
+        fclose(f);
+        return 0;
+    }
+    while (fgets(line, sizeof line, f)) {
+        if (!strncmp(line, "part", 4))
+            parts++;
+        else if (out && parts - 1 == part && *nout < MAXSET && sscanf(line, "%d %d %d", &b, &c, &v) == 3 && b >= 0 && b < BANKS &&
+                 c >= 0 && c < 120 && v >= 0 && v < 128) {
+            out[*nout].bank = (uint8_t)b;
+            out[*nout].cc = (uint8_t)c;
+            out[(*nout)++].val = (uint8_t)v;
+        }
+    }
+    fclose(f);
+    return parts > NU ? NU : parts;
+}
+
+void sounds_init(const char *d)
+{
+    DIR *h;
+    struct dirent *e;
+    snprintf(dir, sizeof dir, "%s", d);
+    nsound = nslotname = 0;
+    memset(wait_, 0, sizeof wait_);
+    memset(label, 0, sizeof label);
+    if (!(h = opendir(d)))
+        return;
+    while ((e = readdir(h)) && nsound < MAXSOUND) {
+        size_t n = strlen(e->d_name);
+        char nm[NAMELEN];
+        if (n < 5 || n - 4 >= NAMELEN || strcmp(e->d_name + n - 4, ".txt"))
+            continue;
+        memcpy(nm, e->d_name, n - 4);
+        nm[n - 4] = 0;
+        if (!good_name(nm) || !(sound[nsound].parts = read_sound(nm, 0, NULL, NULL)))
+            continue;
+        strcpy(sound[nsound++].name, nm);
+    }
+    closedir(h);
+    qsort(sound, (size_t)nsound, sizeof sound[0], by_name);
+}
+
+int sounds_play(int i, int sel)
+{
+    int u, ok = 0;
+    if (i < 0 || i >= nsound)
+        return 0;
+    for (u = 0; u < NU; u++) {
+        int n;
+        if ((sel && sel != u + 1) || !units_here(u))
+            continue;
+        if (!read_sound(sound[i].name, u % sound[i].parts, wait_[u].s, &n) || !n)
+            continue;
+        wait_[u].n = n;
+        wait_[u].at = 0;
+        label[u].id = unit[u].id;
+        label[u].patch = units_get(u, 0, CC_PATCH);
+        strcpy(label[u].name, sound[i].name);
+        ok = 1;
+    }
+    return ok;
+}
+
+static void new_name(char *out)
+{
+    static const char *const A[] = {"SLOW", "PALE", "DEEP", "WARM", "THIN", "LOW", "DIM", "WIDE", "SOFT", "RAW", "COLD", "LONG",
+                                    "GREY", "FAR", "STILL", "DARK"},
+                      *const B[] = {"TIDE", "GLASS", "REED", "SALT", "MOTH", "IRON", "FOG", "BELL", "WIRE", "MOSS", "TIN", "DUNE",
+                                    "ASH", "PINE", "LAMP", "RAIN"};
+    static unsigned r;
+    int k;
+    for (k = 0; k < 2000; k++) {
+        r = r * 1103515245u + 12345u + (unsigned)nsound * 7919u;
+        if (k < 1000)
+            snprintf(out, NAMELEN, "%s %s", A[r >> 9 & 15], B[r >> 17 & 15]);
+        else
+            snprintf(out, NAMELEN, "SOUND %d", k - 999);
+        if (find(out) < 0)
+            return;
+    }
+}
+
+int sounds_store(int i, int sel)
+{
+    char nm[NAMELEN], p[460], t[470];
+    Set k[MAXSET];
+    int u, j, n = keys(k), parts = 0, ok;
+    FILE *f;
+    for (u = 0; u < NU; u++)
+        if ((!sel || sel == u + 1) && units_here(u))
+            for (j = 0, parts++; j < n; j++)
+                if (units_get(u, k[j].bank, k[j].cc) < 0 || sounds_busy(u))
+                    return -1;    /* (not all of it heard yet) */
+    if (!parts || (i < 0 && nsound == MAXSOUND) || i >= nsound)
+        return -1;
+    if (i < 0)
+        new_name(nm);
+    else
+        strcpy(nm, sound[i].name);
+    path(p, sizeof p, nm);
+    snprintf(t, sizeof t, "%s.new", p);
+    if (!(f = fopen(t, "w")))
+        return -1;
+    fprintf(f, "quartet sound 1\n");
+    for (u = 0; u < NU; u++) {
+        if ((sel && sel != u + 1) || !units_here(u))
+            continue;
+        fprintf(f, "part\n");
+        for (j = 0; j < n; j++)
+            fprintf(f, "%d %d %d\n", k[j].bank, k[j].cc, units_get(u, k[j].bank, k[j].cc));
+    }
+    ok = !fflush(f) && !fsync(fileno(f));
+    ok &= !fclose(f);
+    if (!ok || rename(t, p)) {
+        unlink(t);
+        return -1;
+    }
+    if (i < 0) {
+        strcpy(sound[nsound].name, nm);
+        sound[nsound++].parts = parts;
+        qsort(sound, (size_t)nsound, sizeof sound[0], by_name);
+        i = find(nm);
+    }
+    sound[i].parts = parts;
+    for (u = 0; u < NU; u++)
+        if ((!sel || sel == u + 1) && units_here(u)) {
+            label[u].id = unit[u].id;
+            label[u].patch = units_get(u, 0, CC_PATCH);
+            strcpy(label[u].name, nm);
+        }
+    return i;
+}
+
+int sounds_rename(int i, const char *to)
+{
+    char a[460], b[460], nm[NAMELEN], was[NAMELEN];
+    int n = (int)strlen(to), u;
+    while (n > 0 && to[n - 1] == ' ')
+        n--;
+    if (n >= NAMELEN || i < 0 || i >= nsound)
+        return -1;
+    memcpy(nm, to, (size_t)n);
+    nm[n] = 0;
+    if (!strcmp(nm, sound[i].name))
+        return i;
+    if (!good_name(nm) || find(nm) >= 0)
+        return -1;
+    path(a, sizeof a, sound[i].name);
+    path(b, sizeof b, nm);
+    if (rename(a, b))
+        return -1;
+    strcpy(was, sound[i].name);
+    strcpy(sound[i].name, nm);
+    for (u = 0; u < NU; u++)
+        if (!strcmp(label[u].name, was))
+            strcpy(label[u].name, nm);
+    qsort(sound, (size_t)nsound, sizeof sound[0], by_name);
+    return find(nm);
+}
+
+int sounds_delete(int i)
+{
+    char p[460];
+    if (i < 0 || i >= nsound)
+        return 0;
+    path(p, sizeof p, sound[i].name);
+    if (unlink(p))
+        return 0;
+    memmove(sound + i, sound + i + 1, (size_t)(--nsound - i) * sizeof sound[0]);
+    return 1;
+}
+
+void sounds_tick(void)
+{
+    int u;
+    for (u = 0; u < NU; u++) {
+        int left = 24;            /* (a unit takes 128 in 10 ms; a hub shares) */
+        while (left && wait_[u].at < wait_[u].n) {
+            Set s = wait_[u].s[wait_[u].at++];
+            if (units_get(u, s.bank, s.cc) == s.val)
+                continue;
+            units_set(u, s.bank, s.cc, s.val);
+            left--;
+        }
+    }
+}
+int sounds_busy(int u) { return units_here(u) && wait_[u].at < wait_[u].n; }
+
+const char *sounds_label(int u)
+{
+    int p = units_get(u, 0, CC_PATCH);
+    if (p < 0)
+        return "";
+    if (label[u].id == unit[u].id && label[u].patch == p && label[u].name[0])
+        return label[u].name;
+    label[u].name[0] = 0;
+    if (p >= 8) {
+        static char s[NU][NAMELEN];
+        const char *n = sounds_slot_label(u, p - 8);
+        snprintf(s[u], sizeof s[u], "SLOT %u", (unsigned)(p - 7) % 10u);
+        return n[0] ? n : s[u];
+    }
+    return patch_name[p];
+}
+
+/* what the Brick put in the SP-1s' slots: the SP-1 keeps the sound, not its name */
+static int slot_at(uint32_t id, int slot)
+{
+    int i;
+    for (i = 0; i < nslotname; i++)
+        if (slotname[i].id == id && slotname[i].slot == slot)
+            return i;
+    return -1;
+}
+static void slot_name(uint32_t id, int slot, const char *name)
+{
+    int i = slot_at(id, slot);
+    if (i < 0) {
+        if (nslotname == NSLOTNAME)
+            memmove(slotname, slotname + 1, (size_t)--nslotname * sizeof slotname[0]);
+        i = nslotname++;
+    }
+    slotname[i].id = id;
+    slotname[i].slot = slot;
+    snprintf(slotname[i].name, NAMELEN, "%s", name);
+}
+void sounds_kept(int u, int slot)
+{
+    char n[NAMELEN];
+    snprintf(n, sizeof n, "%s", sounds_label(u));
+    slot_name(unit[u].id, slot, n);
+}
+const char *sounds_slot_label(int u, int slot)
+{
+    int i = slot_at(unit[u].id, slot);
+    return i < 0 ? "" : slotname[i].name;
+}
+void sounds_slot_forget(int u, int slot)
+{
+    int s;
+    for (s = 0; s < 4; s++)
+        if (slot < 0 || s == slot)
+            if (slot_at(unit[u].id, s) >= 0)
+                slot_name(unit[u].id, s, "");
+}
+void sounds_slots_save(FILE *f)
+{
+    int i;
+    for (i = 0; i < nslotname; i++)
+        if (slotname[i].name[0])
+            fprintf(f, "slot %08x %d %s\n", (unsigned)slotname[i].id, slotname[i].slot, slotname[i].name);
+}
+void sounds_slots_load(const char *rest)
+{
+    unsigned id;
+    int slot, at = 0;
+    char n[64];
+    if (sscanf(rest, "%x %d %n", &id, &slot, &at) >= 2 && at && slot >= 0 && slot < 4) {
+        snprintf(n, sizeof n, "%s", rest + at);
+        n[strcspn(n, "\r\n")] = 0;
+        if (good_name(n))
+            slot_name(id, slot, n);
+    }
+}

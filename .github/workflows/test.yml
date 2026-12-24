@@ -1,0 +1,13 @@
+name: test
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: make test
+      - run: pip install ziglang==0.14.1 && make package ZIG="python3 -m ziglang"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Quartet-mustardos
+          path: build/Quartet-mustardos.muxapp

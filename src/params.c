@@ -1,0 +1,160 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* See params.h. */
+#include "params.h"
+
+#include <stdio.h>
+
+#define U IN_UNIT
+#define V IN_VOICE
+const Param param[NPARAM] = {
+    {"SOUND", CC_PATCH, K_SOUND, U},      {"CHORD", CC_CHORD, K_CHORD, U},
+    {"ROOT", CC_ROOT, K_ROOT, U},         {"VOLUME", CC_VOLUME, K_LEVEL, U},
+    {"WAVE", CC_WAVE, K_WAVE, U | V},     {"FOLD", CC_FOLD, K_TIMBRE, U | V},
+    {"FM", CC_FM, K_TIMBRE, U | V},       {"CUTOFF", CC_CUTOFF, K_TIMBRE, U | V},
+    {"RESONANCE", CC_RESONANCE, K_TIMBRE, U | V}, {"SYMMETRY", CC_SYMMETRY, K_TIMBRE, U | V},
+    {"MORPH", CC_MORPH, K_TIMBRE, U | V}, {"FEEDBACK", CC_FEEDBACK, K_TIMBRE, U | V},
+    {"CROSS", CC_CROSS, K_TIMBRE, U | V}, {"DRIVE", CC_DRIVE, K_TIMBRE, U | V},
+    {"FINE", CC_FINE, K_TIMBRE, U | V},   {"FOLD MOVE", CC_FOLDMOVE, K_TIMBRE, U | V},
+    {"GATE", CC_GATE, K_TIMBRE, U | V},   {"VOICE", CC_ON, K_ON, V},
+    {"LEVEL", CC_LEVEL, K_LEVEL, V},      {"FM RATIO", CC_RATIO, K_RATIO, V},
+    {"OCTAVE", CC_OCTAVE, K_OCTAVE, V},   {"PAN", CC_PAN, K_PAN, V},
+    {"NOTE", CC_NOTE, K_NOTE, V},         {"SLOPES", CC_SLOPES, K_LEVEL, U},
+    {"PACE", CC_PACE, K_LEVEL, U},        {"DRIFT", CC_DRIFT, K_LEVEL, U},
+    {"EBB", CC_EBB, K_LEVEL, U},          {"PINGS", CC_PINGS, K_LEVEL, U},
+    {"LOW CUT", CC_LOWCUT, K_LEVEL, U},   {"HIGH CUT", CC_HIGHCUT, K_LEVEL, U},
+};
+const char *const patch_name[8] = {"SINE", "FOLD", "HOLLOW", "REED", "GLASS", "BRASS", "TIDAL", "GROWL"};
+static const char *const RATIO[8] = {"1/2", "1", "3/2", "2", "5/2", "3", "4", "5"};
+static const char *const WAVE[4] = {"SINE", "TRIANGLE", "SQUARE", "SAW"};
+static const char *const CHORD[4] = {"FIFTHS", "MINOR", "HARMONIC", "SUS"};
+
+int param_at(int p, int col, int *bank, int *cc)
+{
+    const Param *q = &param[p];
+    if (!(q->in & (col ? IN_VOICE : IN_UNIT)))
+        return 0;
+    *cc = q->cc;
+    *bank = 0;
+    if (col)
+        switch (q->kind) {
+        case K_ON: *cc += col - 1; break;
+        case K_LEVEL: case K_RATIO: case K_OCTAVE: case K_PAN: *cc += 4 * (col - 1); break;
+        default: *bank = col;
+        }
+    return 1;
+}
+
+int param_get(int u, int p, int col)
+{
+    int b, c;
+    return param_at(p, col, &b, &c) ? units_get(u, b, c) : -1;
+}
+
+static int clip(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+static int octave(int v) { return v < 43 ? 0 : v < 85 ? 1 : 2; }
+
+void param_step(int u, int p, int col, int d, int big)
+{
+    int b, c, v, k = param[p].kind;
+    if (!param_at(p, col, &b, &c) || (v = units_get(u, b, c)) < 0)
+        return;
+    switch (k) {
+    case K_WAVE: v = col ? (v + d + 5) % 5 : (v + d + 4) % 4; break;
+    case K_CHORD: v = (v + d + 4) % 4; break;
+    case K_ROOT: v = clip(v + d, 26, 62); break;
+    case K_ON: v = d > 0 ? 127 : 0; break;
+    case K_RATIO: v = clip(v / 16 + d, 0, 7) * 16 + 8; break;
+    case K_OCTAVE: v = clip(octave(v) + d, 0, 2) * 64; v = v > 127 ? 127 : v; break;
+    case K_NOTE: v = v == 0 ? (d > 0 ? 48 : 0) : v + d < 12 ? 0 : clip(v + d, 12, 96); break;
+    case K_SOUND: {               /* the patches, then the slots that have something */
+        int kept = units_get(u, 0, CC_KEPT);
+        do
+            v = (v + d + 12) % 12;
+        while (v >= 8 && !(kept > 0 && kept >> (v - 8) & 1));
+        break;
+    }
+    default: v = clip(v + d * (big ? 4 : 1), 0, 127);
+    }
+    units_set(u, b, c, v);
+}
+
+void param_plain(int u, int p, int col)
+{
+    int b, c, v = 0;
+    if (!param_at(p, col, &b, &c))
+        return;
+    switch (param[p].kind) {
+    case K_SOUND: case K_CHORD: case K_WAVE: case K_NOTE: break;
+    case K_ON: return;
+    case K_ROOT: v = 38; break;
+    case K_RATIO: v = 24; break;
+    case K_OCTAVE: case K_PAN: v = 64; break;
+    default:
+        v = col && param[p].kind == K_TIMBRE ? 64 : p == PR_CUTOFF ? 127 : p == PR_GATE ? 64 : 0;
+        if (p == PR_LEVEL)
+            v = 95;
+        if (p == PR_VOLUME)
+            return;
+    }
+    units_set(u, b, c, v);
+}
+
+static void note_text(int v, char *out, int n)
+{
+    static const char *const N[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    snprintf(out, (size_t)n, "%s%d", N[v % 12], v / 12 - 1);
+}
+
+void param_value_text(int p, int col, int v, char *out, int n)
+{
+    out[0] = 0;
+    if (v < 0)
+        return;
+    switch (param[p].kind) {
+    case K_WAVE: snprintf(out, (size_t)n, "%s", col ? (v ? WAVE[(v - 1) & 3] : "=") : WAVE[v & 3]); break;
+    case K_CHORD: snprintf(out, (size_t)n, "%s", CHORD[v & 3]); break;
+    case K_ROOT: note_text(v, out, n); break;
+    case K_ON: snprintf(out, (size_t)n, v >= 64 ? "ON" : "OFF"); break;
+    case K_RATIO: snprintf(out, (size_t)n, "%s", RATIO[v / 16]); break;
+    case K_OCTAVE: snprintf(out, (size_t)n, "%s", octave(v) == 0 ? "-1" : octave(v) == 1 ? "0" : "+1"); break;
+    case K_PAN:
+        if (v > 62 && v < 66)
+            snprintf(out, (size_t)n, "MID");
+        else
+            snprintf(out, (size_t)n, "%c%d", v < 64 ? 'L' : 'R', v < 64 ? 64 - v : v - 64);
+        break;
+    case K_NOTE:
+        if (v)
+            note_text(v, out, n);
+        else
+            snprintf(out, (size_t)n, "CHORD");
+        break;
+    case K_SOUND:
+        if (v < 8)
+            snprintf(out, (size_t)n, "%s", patch_name[v]);
+        else
+            snprintf(out, (size_t)n, "SLOT %d", v - 7);
+        break;
+    default:
+        if (col && param[p].kind == K_TIMBRE)
+            v == 64 ? snprintf(out, (size_t)n, "=") : snprintf(out, (size_t)n, "%+d", v - 64);
+        else
+            snprintf(out, (size_t)n, "%d", v);
+    }
+}
+void param_text(int u, int p, int col, char *out, int n) { param_value_text(p, col, param_get(u, p, col), out, n); }
+
+int cc_leans(int bank, int cc)
+{
+    if (!bank)
+        return (cc >= CC_MORPH && cc <= CC_GATE) || (cc >= CC_FOLD && cc <= CC_HIGHCUT);
+    return (cc >= CC_MORPH && cc <= CC_GATE) || (cc >= CC_FOLD && cc <= CC_RESONANCE) || cc == CC_SYMMETRY;
+}
+const char *cc_name(int cc)
+{
+    int i;
+    for (i = 0; i < NPARAM; i++)
+        if (param[i].cc == cc && cc < 32 && cc > 11)
+            return param[i].name;
+    return "-";
+}
