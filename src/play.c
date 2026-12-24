@@ -34,7 +34,9 @@ static int xy_on;
 static float want[NU][BANKS][CELLS], is[NU][BANKS][CELLS];
 static float mstick[NMACRO];
 
-static struct { int note, key; uint32_t age; } voice[NU][NVOICE];   /* key: what sounds it, -1 nothing of ours */
+static struct { int note, key, waits; uint32_t age; } voice[NU][NVOICE];   /* key: what sounds it, -1 nothing of ours;
+                                                              * waits: let go, but for the pedal */
+static int pedal;
 static uint32_t clock_;
 
 static float clampf(float x, float lo, float hi) { return x < lo ? lo : x > hi ? hi : x; }
@@ -60,9 +62,10 @@ void play_init(void)
     play.range = play.glide = 1;
     play.latch = 1;
     play.learn = -1;
+    pedal = 0;
     for (u = 0; u < NU; u++)
         for (v = 0; v < NVOICE; v++)
-            voice[u][v].key = -1;
+            voice[u][v].key = -1, voice[u][v].waits = 0;
 }
 
 /* ---- the leans */
@@ -260,21 +263,23 @@ void play_onoff(int only)
 
 /* ---- keys: shared among the units' voices */
 
-static void sound(int u, int v, int note)
+static void sound(int u, int v, int note, int vel)
 {
+    voice[u][v].waits = 0;
     voice[u][v].note = voice[u][v].key = note;
     voice[u][v].age = ++clock_;
-    units_note(u, v, note, 1);
+    units_note(u, v, note, vel);
 }
 static void quiet(int u, int v)
 {
+    voice[u][v].waits = 0;
     units_note(u, v, voice[u][v].note, 0);
     voice[u][v].key = -1;
     voice[u][v].age = ++clock_;
 }
 /* a voice for a note, among some units: one not sounding (on the unit with the most of them), else the one that has had
  * its note the longest */
-static void give(unsigned units, int note)
+static void give(unsigned units, int note, int vel)
 {
     int u, v, bu = -1, bv = 0, bfree = -1;
     uint32_t age = 0;
@@ -295,10 +300,10 @@ static void give(unsigned units, int note)
         }
     }
     if (bu >= 0)
-        sound(bu, bv, note);
+        sound(bu, bv, note, vel);
 }
 
-static void key_down(int note)
+static void key_down(int note, int vel)
 {
     int u, v, n = 0, here[NU], was = 0;
     for (u = 0; u < NU; u++) {
@@ -306,27 +311,32 @@ static void key_down(int note)
             here[n++] = u;
         for (v = 0; v < NVOICE; v++)
             if (voice[u][v].key == note && units_get(u, 0, CC_ON + v) >= 64) {
-                quiet(u, v);
+                /* again: let go; struck again if keys are held, or its sound has died away by itself */
+                int sus = units_get(u, 0, CC_SUSTAIN);
+                if (play.latch && (sus < 0 || sus > 2))
+                    quiet(u, v);
+                else
+                    sound(u, v, note, vel);
                 was = 1;
             }
     }
-    if (!n || (was && play.latch) || note < 12 || note > 96)
+    if (!n || was || note < 12 || note > 96)
         return;
     switch (play.keys) {
     case KEYS_STACK:
         for (u = 0; u < n; u++)
-            give(1u << here[u], note);
+            give(1u << here[u], note, vel);
         break;
     case KEYS_ZONES: {            /* the two octaves round middle C, shared out from the left */
         int z = (note - 48) * n / 25;
-        give(1u << here[z < 0 ? 0 : z >= n ? n - 1 : z], note);
+        give(1u << here[z < 0 ? 0 : z >= n ? n - 1 : z], note, vel);
         break;
     }
     case KEYS_ONE:
-        give(1u << (units_here(play.chosen) ? play.chosen : here[0]), note);
+        give(1u << (units_here(play.chosen) ? play.chosen : here[0]), note, vel);
         break;
     default:
-        give(15u, note);
+        give(15u, note, vel);
     }
 }
 static void key_up(int note)
@@ -336,7 +346,20 @@ static void key_up(int note)
         return;
     for (u = 0; u < NU; u++)
         for (v = 0; v < NVOICE; v++)
-            if (voice[u][v].key == note)
+            if (voice[u][v].key == note) {
+                if (pedal)
+                    voice[u][v].waits = 1;
+                else
+                    quiet(u, v);
+            }
+}
+static void pedalled(int down)
+{
+    int u, v;
+    pedal = down;
+    for (u = 0; u < NU && !down; u++)
+        for (v = 0; v < NVOICE; v++)
+            if (voice[u][v].waits && voice[u][v].key >= 0)
                 quiet(u, v);
 }
 void play_keys_off(void)
@@ -423,7 +446,9 @@ void play_midi(uint8_t st, uint8_t d1, uint8_t d2)
             return;
         }
     if (type == 0x90)
-        key_down(d1);
+        key_down(d1, d2);
+    else if (d1 == 64)
+        pedalled(d2 >= 64);
     else if (d1 == 123 || d1 == 120)
         play_keys_off();
 }

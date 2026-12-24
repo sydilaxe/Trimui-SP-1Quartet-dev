@@ -8,6 +8,9 @@
 #define CC_VOLUME 7
 #define CC_DEEP 12                       /* 12..18: MORPH, FEEDBACK, CROSS, DRIVE, FINE, FOLDMOVE, GATE */
 #define CC_PAGES 20                      /* 20..31: pages 1 to 3, fader by fader */
+/* page 5 and its two: ATTACK, DECAY, SUSTAIN, RELEASE where MIDI has them, near enough; VELOCITY, KEYS */
+static const uint8_t PLAY_CC[W_NSET - W_ATTACK] = {73, 75, 70, 72, 76, 77};
+#define CC_PEDAL 64                      /* to the unit only */
 #define CC_VOICE_ON 80                   /* 80..83 */
 #define CC_FILTER 84
 #define CC_WAVE 85
@@ -65,6 +68,8 @@ static int cc_of(int s)
     if (s < S_SET)
         return CC_NOTE;
     s -= S_SET;
+    if (s >= W_ATTACK)
+        return PLAY_CC[s - W_ATTACK];
     if (s >= W_DEEP)
         return CC_DEEP + s - W_DEEP;
     return s < W_VOICE ? CC_PAGES + s : s < W_OWN ? CC_OWN + s - W_VOICE : OWN_CC[(s - W_OWN) % WEST_NOWN];
@@ -141,6 +146,8 @@ static void control(int ch, int cc, int val)
                 west_track(k);
         return;
     }
+    if (ch == 0 && cc == CC_PEDAL)
+        west_pedal(val >= 64);
     if (s == NS)
         return;
     if (s == S_PATCH) {
@@ -203,7 +210,7 @@ static void lean(int ch, int cc, int val)
         s = W_OWN + WEST_NOWN * (ch - LEAN_VOICE_CH) + k;
     } else if (cc >= CC_PAGES && cc < CC_PAGES + W_VOICE) {
         s = cc - CC_PAGES;
-    } else if (cc >= CC_DEEP && cc < CC_DEEP + W_NSET - W_DEEP) {
+    } else if (cc >= CC_DEEP && cc < CC_DEEP + W_ATTACK - W_DEEP) {
         s = W_DEEP + cc - CC_DEEP;
     } else if (cc >= CC_OWN && cc < CC_OWN + 4 * WEST_NV) {
         s = W_VOICE + cc - CC_OWN;
@@ -252,20 +259,25 @@ static void sysex(uint8_t b)
 
 /* keys. On a voice's channel (11 to 14), its own: sounding while held. On 1 to 6, the unit shares them out itself: a key
  * swells a voice in, and again lets it go */
-static void key(int ch, int note, bool down)
+static void key(int ch, int note, int vel)       /* vel 0: let go */
 {
     int v = ch - VOICE_CH;
     if (ch < LEAN_VOICE_CH) {
-        if (down)
-            west_key(note);
+        if (vel)
+            west_key(note, (float)vel * (1.0f / 127.0f));
+        else
+            west_key_up(note);
         return;
     }
     if (v < 0 || v >= WEST_NV)
         return;
-    if (down)
+    if (vel) {
         west_note(v, note);
-    if (west_note_now(v) == note && down != (west_voice_on(v) != 0))
+        if (west_note_now(v) == note)    /* (else it is out of range) */
+            west_strike(v, (float)vel * (1.0f / 127.0f));
+    } else if (west_note_now(v) == note && west_voice_on(v)) {
         west_track(v);
+    }
 }
 
 void link_packet(const uint8_t p[4])
@@ -274,7 +286,7 @@ void link_packet(const uint8_t p[4])
     switch (p[0] & 0x0Fu) {
     case 0x08: case 0x09:
         if ((p[1] & 0xE0u) == 0x80u && p[2] < 128u && p[3] < 128u)
-            key(p[1] & 0x0F, p[2], (p[1] & 0x10u) && p[3] > 0u);
+            key(p[1] & 0x0F, p[2], p[1] & 0x10u ? p[3] : 0);
         return;
     case 0x0B:
         if ((p[1] & 0xF0u) != 0xB0u || (p[1] & 0x0Fu) == METER_CH || p[2] > 127u || p[3] > 127u)

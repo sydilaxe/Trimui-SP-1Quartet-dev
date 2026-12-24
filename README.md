@@ -81,7 +81,12 @@ them here with X and B, from a keyboard's knobs, or with the sticks (L3 / R3).
 
 Any USB MIDI keyboard plays notes. They are shared among the SP-1s' voices: **spread** (each new note to the SP-1 with
 the most voices free), **stack** (one on each), **zones** (low to high across them) or **one unit**. A key stays on till it
-is pressed again, or sounds while held (SETUP).
+is pressed again, or sounds while held (SETUP, `A KEY`); a sustain pedal holds what is let go.
+
+**Playing it like a keyboard**: A for the edit page, down to ATTACK, DECAY, SUSTAIN, RELEASE and VELOCITY (how much softer and
+duller a soft key is). With every SP-1 chosen they move together. They start as a slow drone swell. For something struck:
+ATTACK and SUSTAIN down, DECAY about 300 ms. They are saved with a sound. OWN KEYS is for a keyboard and an SP-1 with no
+Brick between them; here SETUP's `A KEY` counts. All of this needs SP-1 firmware that has it.
 
 Its knobs and pads are learned, not assumed. For the Korg nanoKEY Studio: MENU, SETUP, down to `KNOB: MACRO 1`, press A,
 then turn the eight knobs, slide across and then up the X/Y pad, and press the eight pads, in that order. It goes from

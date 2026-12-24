@@ -329,7 +329,7 @@ static void deep(void)
     for (r = 0; r < 17; r++) {
         int k = app.top + r, p = deep_row[k];
         y = 82 + r * 37;
-        if (k == 14 || k == 20 || k == 27)
+        if (k == 14 || k == 20 || k == 26 || k == 33)
             box(40, y - 3, 890, 1, EDGE);
         put(&F_MID, 42, y + 3, k == app.row ? RED : INK, param[p].name);
         for (c = 0; c < 5; c++) {
@@ -347,7 +347,7 @@ static void deep(void)
                     mixed |= units_here(o) && param_get(o, p, c) != v;
             rbox((float)x, (float)y, (float)w, 30, 6, on ? DARK : FACE, 0);
             ink = on ? WHITE : INK;
-            if (v >= 0 && (param[p].kind == K_LEVEL || param[p].kind == K_TIMBRE || param[p].kind == K_PAN)) {
+            if (v >= 0 && (param[p].kind == K_LEVEL || param[p].kind == K_TIMBRE || param[p].kind == K_PAN || param[p].kind == K_TIME)) {
                 /* a slot along the bottom: from the left, or from the middle for a voice's distance */
                 int mid = (c && param[p].kind == K_TIMBRE) || param[p].kind == K_PAN || p == PR_GATE;
                 float f = (float)v / 127.0f, a = mid ? (f < 0.5f ? f : 0.5f) : 0.0f, z = mid ? (f > 0.5f ? f : 0.5f) : f;

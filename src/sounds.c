@@ -22,6 +22,7 @@ static struct { uint32_t id; int slot; char name[NAMELEN]; } slotname[NSLOTNAME]
 static int nslotname;
 
 /* everything a sound is, in the order it must go: the chord first (it takes the voices' notes back) */
+static const uint8_t PLAYS[5] = {CC_ATTACK, CC_DECAY, CC_SUSTAIN, CC_RELEASE, CC_VELOCITY}, PLAIN[5] = {96, 96, 127, 107, 64};
 static int keys(Set *k)
 {
     static const uint8_t U[] = {CC_CHORD, CC_ROOT, CC_WAVE, CC_FILTER}, T[] = {CC_FOLD, CC_FM, CC_CUTOFF, CC_RESONANCE, CC_SYMMETRY, CC_WAVE, CC_NOTE, CC_FILTER};
@@ -30,6 +31,7 @@ static int keys(Set *k)
     for (i = 0; i < 4; i++) ADD(0, U[i]);
     for (i = CC_FOLD; i <= CC_HIGHCUT; i++) ADD(0, i);
     for (i = CC_MORPH; i <= CC_GATE; i++) ADD(0, i);
+    for (i = 0; i < 5; i++) ADD(0, PLAYS[i]);
     for (i = CC_LEVEL; i < CC_LEVEL + 16; i++) ADD(0, i);
     for (b = 1; b < BANKS; b++) {
         for (i = 0; i < 8; i++) ADD(b, T[i]);
@@ -121,7 +123,7 @@ int sounds_play(int i, int sel)
     if (i < 0 || i >= nsound)
         return 0;
     for (u = 0; u < NU; u++) {
-        int n, b;
+        int n, b, p;
         if ((sel && sel != u + 1) || !units_here(u))
             continue;
         if (!read_sound(sound[i].name, u % sound[i].parts, wait_[u].s, &n) || !n)
@@ -132,6 +134,13 @@ int sounds_play(int i, int sel)
                 has |= wait_[u].s[k].bank == b && wait_[u].s[k].cc == CC_FILTER;
             if (!has && n < MAXSET)
                 wait_[u].s[n++] = (Set){(uint8_t)b, CC_FILTER, 0};
+        }
+        for (p = 0; p < 5; p++) {         /* (or before the envelopes: a drone's swell) */
+            int k, has = 0;
+            for (k = 0; k < n; k++)
+                has |= !wait_[u].s[k].bank && wait_[u].s[k].cc == PLAYS[p];
+            if (!has && n < MAXSET)
+                wait_[u].s[n++] = (Set){0, PLAYS[p], PLAIN[p]};
         }
         wait_[u].n = n;
         wait_[u].at = 0;
@@ -171,7 +180,7 @@ int sounds_store(int i, int sel)
     for (u = 0; u < NU; u++)
         if ((!sel || sel == u + 1) && units_here(u))
             for (j = 0, parts++; j < n; j++)
-                if ((units_get(u, k[j].bank, k[j].cc) < 0 && k[j].cc != CC_FILTER) || sounds_busy(u))
+                if ((units_get(u, k[j].bank, k[j].cc) < 0 && !units_newer(k[j].cc)) || sounds_busy(u))
                     return -1;    /* (not all of it heard yet) */
     if (!parts || (i < 0 && nsound == MAXSOUND) || i >= nsound)
         return -1;

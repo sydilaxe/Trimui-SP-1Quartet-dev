@@ -13,7 +13,7 @@
 enum { CC_VOLUME = 7, CC_MORPH = 12, CC_FEEDBACK, CC_CROSS, CC_DRIVE, CC_FINE, CC_FOLDMOVE, CC_GATE,
        CC_FOLD = 20, CC_FM, CC_CUTOFF, CC_RESONANCE, CC_SLOPES, CC_PACE, CC_DRIFT, CC_SYMMETRY,
        CC_EBB, CC_PINGS, CC_LOWCUT, CC_HIGHCUT, CC_ON = 80, CC_FILTER = 84, CC_WAVE, CC_CHORD, CC_PATCH, CC_KEPT, CC_ROOT, CC_NOTE,
-       CC_LEVEL = 102, CC_RATIO, CC_OCTAVE, CC_PAN };
+       CC_SUSTAIN = 70, CC_RELEASE = 72, CC_ATTACK, CC_DECAY = 75, CC_VELOCITY, CC_KEYS, CC_LEVEL = 102, CC_RATIO, CC_OCTAVE, CC_PAN };
 
 typedef struct {
     int (*count)(void);                              /* MIDI ports now */
@@ -45,9 +45,10 @@ int units_here(int u);
 int units_count(void);
 int units_spare(void);                               /* SP-1s beyond the four: left alone */
 int units_get(int u, int bank, int cc);              /* 0..127, or -1 */
+int units_newer(int cc);                             /* a number that older firmware doesn't have */
 void units_set(int u, int bank, int cc, int v);
 void units_lean(int u, int bank, int cc, float by);  /* -1..1 from its setting; sent if it moved */
-void units_note(int u, int v, int note, int on);     /* a voice's own note, sounding while on */
+void units_note(int u, int v, int note, int vel);    /* a voice's own note struck, 1..127; 0: let go */
 void units_keep(int u, int slot);                    /* its sound now into its slot 0..3, through power off */
 void units_forget(int u, int slot);                  /* a slot emptied; -1: all, and its first patch (the reset) */
 void units_show(int u);                              /* its lights flash */

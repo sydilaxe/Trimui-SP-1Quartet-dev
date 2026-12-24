@@ -22,7 +22,7 @@
 
 #define WEST_NV 4                        /* voices */
 #define WEST_BLOCK 256u                  /* west_render's frames are a multiple of this (48 kHz: 5.3 ms) */
-#define WEST_PAGES 4
+#define WEST_PAGES 5
 #define WEST_LAYERS (WEST_PAGES + 2 * WEST_NV)   /* four faders each: the pages, each voice's own, each voice's timbre */
 #define WEST_NCHORD 4
 #define WEST_NWAVE 4
@@ -43,6 +43,8 @@ enum {
     W_DEEP = W_OWN + WEST_NOWN * WEST_NV,
     W_MORPH = W_DEEP, W_FEEDBACK, W_CROSS, W_DRIVE,         /* page 4, DEEP */
     W_FINE, W_FOLDMOVE, W_GATE,                             /* from an app only */
+    W_ATTACK, W_DECAY, W_SUSTAIN, W_RELEASE,                /* page 5, PLAY */
+    W_VELOCITY, W_KEYS,
     W_NSET
 };
 /* MORPH     the waveform on towards the next ones: sine, triangle, square, saw, round again
@@ -51,7 +53,11 @@ enum {
  * DRIVE     into the filter's overload
  * FINE      the FM's ratio a little off its whole number: beating, then clang
  * FOLDMOVE  the slope opening the folder, whatever SLOPES does
- * GATE      what a closing voice loses: 0 loudness only, 0.5 both, 1 mostly brightness */
+ * GATE      what a closing voice loses: 0 loudness only, 0.5 both, 1 mostly brightness
+ * ATTACK, DECAY, RELEASE  4 ms to 10 s (to two thirds of the way); they start as a drone's swell, 1.5 s in and 3 s out
+ * SUSTAIN   where DECAY goes to; at the bottom a note is only struck
+ * VELOCITY  how much softer, and through the gate duller, a key played softly is: 0 not at all, 1 by 24 dB
+ * KEYS      below the middle a key's note stays until it is pressed again, above it sounds while held */
 /* a voice's own timbre: how far from the unit's it is, 0.5 not at all, 0 and 1 all the way down and up */
 enum { T_FOLD, T_FM, T_CUTOFF, T_RESONANCE, T_SYMMETRY, T_MORPH, T_FEEDBACK, T_CROSS, T_DRIVE, T_FINE, T_FOLDMOVE, T_GATE };
 enum { V_LEVEL, V_RATIO, V_OCTAVE, V_PAN };
@@ -69,7 +75,8 @@ void west_set(int s, float x);
 void west_lean(int s, float by);         /* pushes a setting from where its fader has it, -1..1, 0 not at all: west_get
                                           * and the fader don't see it, so both can move at once */
 float west_leaning(int s);
-void west_track(int v);                  /* voice v on (it swells in) or off (it fades) */
+void west_track(int v);                  /* voice v on (it swells in, at full velocity) or off (it fades) */
+void west_strike(int v, float vel);      /* voice v on, its envelope from the start again; vel 0..1 */
 int west_voice_on(int v);
 void west_play(void);                    /* everything off (remembered), or back on (at first: all four) */
 void west_chord(int c);                  /* 0 FIFTHS, 1 MINOR, 2 HARMONIC, 3 SUS */
@@ -78,8 +85,11 @@ void west_root(int d);                   /* the root up (+) or down (-) d semito
 void west_note(int v, int note);         /* voice v's own note (MIDI's number), in tune with the root; -1: the chord's. A
                                           * chord chosen puts every voice back in it */
 int west_note_now(int v);
-void west_key(int note);                 /* a key pressed: a free voice takes it, or the one that has had its own the
-                                          * longest; the same key again lets it go */
+void west_key(int note, float vel);      /* a key pressed, vel 0..1: a free voice takes it, or the one that has had its own
+                                          * the longest. The same key again lets it go (KEYS down) or strikes it again */
+void west_key_up(int note);              /* a key let go: nothing unless KEYS is up */
+void west_pedal(int down);               /* down: keys let go sound on until it is up */
+void west_plain(void);                   /* the filter LOW, the envelope a drone's swell, KEYS down: what patches leave alone */
 int west_root_now(void);                 /* its MIDI note */
 void west_wave(int w);                   /* the voices' waveform, WAVE_ */
 int west_wave_now(void);
@@ -99,7 +109,7 @@ const char *west_patch_name(int i);
 
 /* the whole sound, to keep and to bring back: every setting, the chord, root, waveforms, filters and notes (not leans). Brought
  * back, the voices sounding stay on; with none, PLAY starts the ones that were */
-#define WEST_SOUND 185u
+#define WEST_SOUND 197u
 uint32_t west_keep(uint8_t *b);          /* its length, WEST_SOUND */
 int west_bring(const uint8_t *b, uint32_t n);   /* 0: not a sound of ours, nothing changed */
 

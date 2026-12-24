@@ -60,9 +60,10 @@ static void cc_out(int u, int ch, int cc, int v)
     io.send(unit[u].port, m, 3);
 }
 
+int units_newer(int cc) { return cc == CC_FILTER || (cc >= CC_SUSTAIN && cc <= CC_KEYS); }
 void units_set(int u, int bank, int cc, int v)
 {
-    if (!units_here(u) || v < 0 || v > 127 || unit[u].val[bank][cc] == v || (cc == CC_FILTER && unit[u].val[bank][cc] < 0))   /* (a firmware from before the filter's kinds has none) */
+    if (!units_here(u) || v < 0 || v > 127 || unit[u].val[bank][cc] == v || (units_newer(cc) && unit[u].val[bank][cc] < 0))
         return;
     unit[u].val[bank][cc] = (int16_t)v;
     if (!bank && cc == CC_CHORD)  /* (a chord takes the voices' own notes back) */
@@ -96,14 +97,14 @@ void units_lean(int u, int bank, int cc, float by)
         cc_out(u, ch, cc + 32, is & 127);
 }
 
-void units_note(int u, int v, int note, int on)
+void units_note(int u, int v, int note, int vel)
 {
-    uint8_t m[3] = {(uint8_t)((on ? 0x9A : 0x8A) + v), (uint8_t)note, (uint8_t)(on ? 100 : 0)};
+    uint8_t m[3] = {(uint8_t)((vel ? 0x9A : 0x8A) + v), (uint8_t)note, (uint8_t)vel};
     if (!units_here(u))
         return;
-    if (on)
+    if (vel)
         unit[u].val[v + 1][CC_NOTE] = (int16_t)note;
-    unit[u].val[0][CC_ON + v] = on ? 127 : 0;
+    unit[u].val[0][CC_ON + v] = vel ? 127 : 0;
     unit[u].asked = now_ms;
     io.send(unit[u].port, m, 3);
 }

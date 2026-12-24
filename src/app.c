@@ -20,6 +20,7 @@ const uint8_t main_item[NMAIN][2] = {{PR_SOUND, 0}, {PR_CHORD, 0}, {PR_ROOT, 0},
                                      {PR_FM, 0}, {PR_CUTOFF, 0}, {PR_RESONANCE, 0}, {PR_ON, 1}, {PR_ON, 2}, {PR_ON, 3}, {PR_ON, 4}};
 const uint8_t deep_row[NDEEP] = {PR_WAVE, PR_MORPH, PR_FOLD, PR_SYMMETRY, PR_FOLDMOVE, PR_FM, PR_FINE, PR_FEEDBACK, PR_CROSS,
                                  PR_FILTER, PR_CUTOFF, PR_RESONANCE, PR_DRIVE, PR_GATE,
+                                 PR_ATTACK, PR_DECAY, PR_SUSTAIN, PR_RELEASE, PR_VELOCITY, PR_KEYS,
                                  PR_ON, PR_NOTE, PR_OCTAVE, PR_RATIO, PR_LEVEL, PR_PAN,
                                  PR_SLOPES, PR_PACE, PR_DRIFT, PR_EBB, PR_PINGS, PR_LOWCUT, PR_HIGHCUT,
                                  PR_SOUND, PR_CHORD, PR_ROOT, PR_VOLUME};

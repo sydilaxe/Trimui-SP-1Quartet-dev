@@ -24,6 +24,10 @@ static uint32_t rnd(uint32_t *s)
 }
 static float rndf(uint32_t *s) { return (float)(int32_t)rnd(s) * (1.0f / 2147483648.0f); }   /* -1..1 */
 static float tau(float seconds) { return 1.0f - expf(-BT / seconds); }    /* a one-pole's step a block */
+/* a time's fader: 4 ms .. 10 s, 96/127 of the way 1.5 s and 107/127 3 s, the drone's swell */
+#define DRONE_IN (96.0f / 127.0f)
+#define DRONE_OUT (107.0f / 127.0f)
+static float seconds(float x) { return 0.004f * exp2f(11.3120f * x); }
 
 /* -------------------------------------------------------------- waveforms --- */
 /* one turn of 1024 and a guard; the bright waveforms are summed from their harmonics, four times over, so each
@@ -111,11 +115,13 @@ static struct {
     float set[W_NSET], lean[W_NSET];
     int chord, root, wave, patch, own_wave[NV], note[NV], filter, own_filter[NV];
     uint32_t since[NV], turn;            /* when each voice was given its note */
-    uint8_t on, kept;
+    float vel[NV];
+    uint8_t on, kept, pedal, waits;      /* waits: voices whose key is up, for the pedal */
 } st;
 /* what the render reads, each a word: set by the main loop, taken at a block's start */
 static volatile float c_set[W_NSET] /* the setting and its lean */, c_hz[NV];
-static volatile uint32_t c_on;
+static volatile uint32_t c_on, c_hit[NV];     /* c_hit counts a voice's strikes */
+static volatile float c_vel[NV];
 static volatile int c_wave[NV];
 
 /* ----------------------------------------------------------------- voices --- */
@@ -128,7 +134,9 @@ typedef struct {
     } o[2];
     float mix;                           /* how much of the second */
     float fb, m1, m2, cross, drive;      /* the modulator's feedback and last two; CROSS; DRIVE */
-    float env, gate;                     /* the swell, and the gate with everything on it */
+    float env, gate, lev;                /* the envelope, the gate with everything on it, the velocity's part */
+    uint32_t hit;
+    int rising;                          /* in its attack */
     float idx, k, s, wet, al, ar;   /* where the last block's ramps ended */
     float G, G4, res, q, z[4];
     int8_t mode, turning;               /* the filter's kind; blocks left of a change of it */
@@ -409,9 +417,20 @@ static void voice(int n, uint32_t on, int wave, float *l, float *r)
     const float *prev = sent[(n + NV - 1) % NV];
     float *mine = sent[n];
     uint32_t i, dc, dm, pc = v->pc, pm = v->pm;
+    float len, lag, env;
 
-    /* the swell: 1.5 s in, 3 s out (the time to some two thirds), as slow at the start as a hand on a fader */
-    v->env += ((on ? 1.0f : 0.0f) - v->env) * tau(on ? 1.5f : 3.0f);
+    /* the envelope. What is slower than it by nature (the gate's lag, the glide to a new note) keeps up with a quick one */
+    if (v->hit != c_hit[n]) {
+        v->hit = c_hit[n];
+        v->rising = 1;
+    }
+    len = seconds(P[!on ? W_RELEASE : v->rising ? W_ATTACK : W_DECAY]);
+    v->env += ((!on ? 0.0f : v->rising ? 1.0f : P[W_SUSTAIN]) - v->env) * tau(len);
+    if (v->env > 0.95f)
+        v->rising = 0;
+    lag = tau(clampf(0.3f * len, 0.004f, 0.06f));
+    f = exp2f(-4.0f * P[W_VELOCITY] * (1.0f - c_vel[n]));
+    v->lev = v->hz == 0.0f ? f : v->lev + (f - v->lev) * lag;
     if (!on && v->env < 0.0003f) {       /* gone: at rest until it is wanted */
         v->env = v->gate = v->al = v->ar = v->z[0] = v->z[1] = v->z[2] = v->z[3] = 0.0f;
         v->hz = 0.0f;
@@ -433,7 +452,7 @@ static void voice(int n, uint32_t on, int wave, float *l, float *r)
     v->ratio += (want_r - v->ratio) * tau(0.05f);
     if (__builtin_fabsf(want_r - v->ratio) < 1e-4f)
         v->ratio = want_r;
-    v->hz += (want - v->hz) * tau(0.25f);
+    v->hz += (want - v->hz) * tau(clampf(0.17f * seconds(P[W_ATTACK]), 0.004f, 0.25f));
     if (__builtin_fabsf(v->hz - want) < 0.0005f * want * 0.01f)
         v->hz = want;
 
@@ -449,13 +468,14 @@ static void voice(int n, uint32_t on, int wave, float *l, float *r)
     sl = 0.5f - 0.5f * cosf(2.0f * PI * v->slope);           /* 0 .. 1 .. 0 */
 
     /* the gate: one control for how loud and how bright, eased as a vactrol eases */
-    c = v->env * (1.0f - 0.85f * P[W_SLOPES] * (1.0f - sl));
-    v->gate += (c - v->gate) * tau(0.06f);
+    env = v->env * v->lev;
+    c = env * (1.0f - 0.85f * P[W_SLOPES] * (1.0f - sl));
+    v->gate += (c - v->gate) * lag;
     c = v->gate;
     v_gate[n] = c;
     /* GATE: from the middle down the brightness is spared, from the middle up the loudness */
     slow = GATE < 0.5f ? 2.0f * GATE : 1.0f + 1.5f * (GATE - 0.5f);
-    loud = GATE > 0.5f ? c + (v->env - c) * 2.0f * (GATE - 0.5f) : c;
+    loud = GATE > 0.5f ? c + (env - c) * 2.0f * (GATE - 0.5f) : c;
     /* the filter: 40 Hz .. 18 kHz over the fader, following the notes by half, closing with the gate by up to four
      * octaves; near the top it is simply open. RESONANCE's top tenth sings */
     g = 40.0f * exp2f(8.8f * CUTOFF) * sqrtf(f * (1.0f / 110.0f)) * exp2f(-4.0f * slow * (1.0f - c) * (1.0f - 0.5f * CUTOFF));
@@ -753,7 +773,7 @@ void west_note(int v, int note)
     notes();
 }
 int west_note_now(int v) { return v >= 0 && v < NV ? st.note[v] : -1; }
-void west_key(int note)
+void west_key(int note, float vel)
 {
     int v, best = 0;
     uint32_t score = 0;
@@ -761,7 +781,10 @@ void west_key(int note)
         return;
     for (v = 0; v < NV; v++)
         if ((st.on >> v & 1u) && st.note[v] == note) {
-            west_track(v);
+            if (st.set[W_KEYS] >= 0.5f || st.set[W_SUSTAIN] < 0.02f)
+                west_strike(v, vel);     /* (a note that dies away by itself has nothing to let go) */
+            else
+                west_track(v);
             return;
         }
     for (v = 0; v < NV; v++) {           /* the silent ones first, then the chord's, then the oldest; */
@@ -770,8 +793,30 @@ void west_key(int note)
             score = s, best = v;
     }
     west_note(best, note);
-    if (!(st.on >> best & 1u))
-        west_track(best);
+    west_strike(best, vel);
+}
+void west_key_up(int note)
+{
+    int v;
+    if (st.set[W_KEYS] < 0.5f)
+        return;
+    for (v = 0; v < NV; v++)
+        if ((st.on >> v & 1u) && st.note[v] == note) {
+            if (st.pedal)
+                st.waits |= (uint8_t)(1u << v);
+            else
+                west_track(v);
+        }
+}
+void west_pedal(int down)
+{
+    int v;
+    st.pedal = down != 0;
+    for (v = 0; v < NV && !down; v++)
+        if (st.waits & st.on & 1u << v)
+            west_track(v);
+    if (!down)
+        st.waits = 0;
 }
 
 void west_init(void)
@@ -819,7 +864,11 @@ void west_init(void)
     west_set(W_LOWCUT, 0.0f);
     west_set(W_HIGHCUT, 0.0f);
     west_patch(0);
+    west_plain();
+    for (i = 0; i < NV; i++)
+        c_vel[i] = 1.0f;
     c_on = 0u;
+    st.pedal = st.waits = 0;
     notes();
     for (i = 0; i < W_NSET; i++)
         P[i] = c_set[i];
@@ -829,7 +878,7 @@ int west_fader(int layer, int k)
 {
     int v = layer - WEST_PAGES;
     if (v < 0)
-        return (layer < 3 ? 4 * layer : W_DEEP) + k;
+        return (layer < 3 ? 4 * layer : layer == 3 ? W_DEEP : W_ATTACK) + k;
     return v < NV ? W_VOICE + 4 * v + k : W_OWN + WEST_NOWN * (v - NV) + k;
 }
 float west_detent(int s, float x)
@@ -860,17 +909,35 @@ void west_lean(int s, float by)
 float west_leaning(int s) { return s >= 0 && s < W_NSET ? st.lean[s] : 0.0f; }
 void west_track(int v)
 {
-    if (v >= 0 && v < NV)
-        c_on = st.on ^= (uint8_t)(1u << v);
+    if (v < 0 || v >= NV)
+        return;
+    if (!(st.on >> v & 1u)) {
+        west_strike(v, 1.0f);
+        return;
+    }
+    st.since[v] = ++st.turn;             /* (the one silent longest is the next a key takes) */
+    c_on = st.on &= (uint8_t)~(1u << v);
+}
+void west_strike(int v, float vel)
+{
+    if (v < 0 || v >= NV)
+        return;
+    c_vel[v] = clampf(vel, 0.0f, 1.0f);
+    c_hit[v] = c_hit[v] + 1u;
+    st.waits &= (uint8_t)~(1u << v);
+    c_on = st.on |= (uint8_t)(1u << v);
 }
 int west_voice_on(int v) { return (st.on >> v) & 1; }
 void west_play(void)
 {
+    int v;
     if (st.on) {
         st.kept = st.on;
         st.on = 0;
     } else {
-        st.on = st.kept;
+        for (v = 0; v < NV; v++)
+            if (st.kept >> v & 1u)
+                west_strike(v, 1.0f);
     }
     c_on = st.on;
 }
@@ -923,6 +990,16 @@ void west_voice_wave(int v, int w)
 }
 int west_voice_wave_now(int v) { return v >= 0 && v < NV ? st.own_wave[v] : -1; }
 int west_wave_now(void) { return st.wave; }
+void west_plain(void)
+{
+    st.filter = 0;
+    west_set(W_ATTACK, DRONE_IN);
+    west_set(W_DECAY, DRONE_IN);
+    west_set(W_SUSTAIN, 1.0f);
+    west_set(W_RELEASE, DRONE_OUT);
+    west_set(W_VELOCITY, 0.5f);
+    west_set(W_KEYS, 0.0f);
+}
 void west_patch(int i)
 {
     int k;
@@ -930,10 +1007,9 @@ void west_patch(int i)
     st.patch = i;
     for (k = 0; k < NV; k++)
         st.own_wave[k] = st.own_filter[k] = -1;
-    st.filter = 0;
     for (k = W_OWN; k < W_OWN + WEST_NOWN * NV; k++)
         west_set(k, 0.5f);
-    for (k = W_DEEP; k < W_NSET; k++)
+    for (k = W_DEEP; k <= W_GATE; k++)
         west_set(k, k == W_GATE ? 0.5f : 0.0f);
     west_wave(PATCH[i].wave);
     for (k = 0; k < 8; k++)
@@ -945,9 +1021,9 @@ int west_patch_now(void) { return st.patch; }
 const char *west_patch_name(int i) { return i >= 0 && i < WEST_NPATCH ? PATCH[i].name : "?"; }
 
 /* a sound: which layout, how many settings, each of them in 32768ths (low byte first), then the small numbers */
-#define SOUND 2
-#define SOUND_1 (WEST_SOUND - 1 - NV)    /* the first kind had no filters: LOW */
-_Static_assert(W_NSET == 83 && WEST_SOUND == 2 + 2 * W_NSET + 17, "a new layout: a new SOUND");
+#define SOUND 3
+#define OLD_NSET 83                      /* the first two kinds had no page 5, and the first no filters */
+_Static_assert(W_NSET == 89 && W_ATTACK == OLD_NSET && WEST_SOUND == 2 + 2 * W_NSET + 17, "a new layout: a new SOUND");
 uint32_t west_keep(uint8_t *b)
 {
     int i;
@@ -973,22 +1049,28 @@ uint32_t west_keep(uint8_t *b)
 }
 int west_bring(const uint8_t *b, uint32_t n)
 {
-    const uint8_t *t = b + 2 + 2 * W_NSET;
-    int i;
-    if (!((n == WEST_SOUND && b[0] == SOUND) || (n == SOUND_1 && b[0] == 1)) || b[1] != W_NSET || t[0] >= WEST_NCHORD || t[1] < WEST_ROOT_LO || t[1] > WEST_ROOT_HI ||
-        t[2] >= WEST_NWAVE || (b[0] == SOUND && t[12] >= WEST_NFILTER))
+    const uint8_t *t;
+    int i, ns, kinds;
+    if (n < 2 || b[0] < 1 || b[0] > SOUND)
         return 0;
-    for (i = 0; i < W_NSET; i++)
+    ns = b[0] == SOUND ? W_NSET : OLD_NSET;
+    kinds = b[0] > 1;
+    t = b + 2 + 2 * ns;
+    if (n != (uint32_t)(2 + 2 * ns + 12 + (kinds ? 1 + NV : 0)) || b[1] != ns || t[0] >= WEST_NCHORD || t[1] < WEST_ROOT_LO || t[1] > WEST_ROOT_HI ||
+        t[2] >= WEST_NWAVE || (kinds && t[12] >= WEST_NFILTER))
+        return 0;
+    west_plain();
+    for (i = 0; i < ns; i++)
         west_set(i, (float)(b[2 + 2 * i] | b[3 + 2 * i] << 8) * (1.0f / 32768.0f));
     st.chord = t[0];
     st.root = t[1];
     st.wave = t[2];
-    st.filter = b[0] == SOUND ? t[12] : 0;
+    st.filter = kinds ? t[12] : 0;
     st.kept = t[3] & 0x0F ? t[3] & 0x0F : 0x0F;
     for (i = 0; i < NV; i++) {
         st.own_wave[i] = t[4 + i] <= WEST_NWAVE ? t[4 + i] - 1 : -1;
         st.note[i] = t[8 + i] > WEST_NOTE_LO && t[8 + i] <= WEST_NOTE_HI + 1 ? t[8 + i] - 1 : -1;
-        st.own_filter[i] = b[0] == SOUND && t[13 + i] <= WEST_NFILTER ? t[13 + i] - 1 : -1;
+        st.own_filter[i] = kinds && t[13 + i] <= WEST_NFILTER ? t[13 + i] - 1 : -1;
     }
     waves();
     notes();

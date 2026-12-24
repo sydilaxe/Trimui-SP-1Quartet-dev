@@ -19,6 +19,7 @@ typedef struct {
     void (*fader)(int, float);
     float (*get)(int), (*lean)(int);
     int (*note)(int), (*voice)(int), (*shown)(void), (*kept)(void), (*filter)(int);
+    float (*level)(int);
 } Sp1;
 #define NS 5
 static Sp1 s[NS];
@@ -111,7 +112,7 @@ int main(int c, char **a)
         snprintf(p, sizeof p, "./build/sp1_%d.so", i);
         if (!(s[i].so = dlopen(p, RTLD_NOW | RTLD_LOCAL))) { printf("%s\n", dlerror()); return 1; }
 #define GET(f) *(void **)&s[i].f = dlsym(s[i].so, "sp1_" #f)
-        GET(on); GET(rx); GET(run); GET(audio); GET(fader); GET(get); GET(lean); GET(note); GET(voice); GET(shown); GET(kept); GET(filter);
+        GET(on); GET(rx); GET(run); GET(audio); GET(fader); GET(get); GET(lean); GET(note); GET(voice); GET(shown); GET(kept); GET(filter); GET(level);
         s[i].on(ID[i], from, &s[i]);
     }
 
@@ -266,6 +267,18 @@ int main(int c, char **a)
     play.keys = KEYS_STACK; key(0x90, 50, 90); check(on_count() == 4 && s[0].voice(0) + s[0].voice(1) + s[0].voice(2) + s[0].voice(3) == 1, "stacked: one on each"); key(0x80, 50, 0);
     play.keys = KEYS_ZONES; key(0x90, 48, 90); key(0x90, 72, 90); n = 0; for (k = 0; k < 4; k++) n += s[0].voice(k) * 1 + s[3].voice(k) * 10; check(n == 11, "zones: low on SP-1 1, high on SP-1 4"); key(0x80, 48, 0); key(0x80, 72, 0);
     play.keys = KEYS_ONE; play.chosen = 2; key(0x90, 55, 90); n = 0; for (k = 0; k < 4; k++) n += s[2].voice(k); check(n == 1 && on_count() == 1, "one: only the chosen"); key(0x80, 55, 0);
+    /* the envelope and velocity, the pedal */
+    { float hard, soft; int f, nn; play.chosen = 0;
+      units_set(0, 0, CC_ATTACK, 0); units_set(0, 0, CC_SUSTAIN, 127); units_set(0, 0, CC_RELEASE, 40); units_set(0, 0, CC_VELOCITY, 127); units_set(0, 0, CC_SLOPES, 0); run(1500);
+#define LOUD (fmaxf(fmaxf(s[0].level(0), s[0].level(1)), fmaxf(s[0].level(2), s[0].level(3))))
+      key(0x90, 55, 127); run(2500); hard = LOUD; key(0x80, 55, 0); run(4000); key(0x90, 55, 50); run(2500); soft = LOUD; check(hard > 0.9f && soft < 0.35f && soft > 0.1f, "velocity: from the keyboard to the SP-1");
+      key(0xB0, 64, 127); key(0x80, 55, 0); check(on_count() == 1, "the pedal holds it"); key(0xB0, 64, 0); check(on_count() == 0, "and lets go");
+      play.latch = 1; key(0x90, 55, 90); key(0x90, 55, 90); check(on_count() == 0, "KEYS STAY: again lets go");
+      units_set(0, 0, CC_SUSTAIN, 0); key(0x90, 55, 90); key(0x90, 55, 90); check(on_count() == 1, "with nothing sustained, again strikes"); play.latch = 0; key(0x80, 55, 0);
+      f = sounds_store(-1, 1); units_set(0, 0, CC_SUSTAIN, 50); run(100); sounds_play(f, 1); run(800); check(units_get(0, 0, CC_SUSTAIN) == 0 && s[0].get(83) == 0, "a sound has its envelope");
+      nn = 0; { char q[1400]; snprintf(q, sizeof q, "sed -i '/^0 7[0-9] /d' '%s/sounds/%s.txt'", dir, sound[f].name); nn = system(q); }
+      sounds_play(f, 1); run(800); check(!nn && units_get(0, 0, CC_SUSTAIN) == 127 && units_get(0, 0, CC_ATTACK) == 96, "one from before the envelopes: a drone's swell"); sounds_delete(f);
+      { int was_sel = app.sel; while (app.view != V_MAIN) press(K_MENU_); while (app.sel != 1) press(K_RIGHT_); press(K_A_); deep_at(PR_VELOCITY, 0); presses(K_X_, 5); deep_at(PR_DECAY, 0); shot("10-envelope"); press(K_A_); while (app.sel != was_sel) press(K_RIGHT_); } }
     key(0x99, 37, 90); run(100); check(on_count() == 4 && s[1].voice(0), "a pad: SP-1 2 on");
     /* the app dies: leans stand up by themselves */
     play.macro[0].value = 1; run(2000); check(s[1].lean(4) != 0, "leaning");

@@ -2,6 +2,7 @@
 /* See params.h. */
 #include "params.h"
 
+#include <math.h>
 #include <stdio.h>
 
 #define U IN_UNIT
@@ -22,7 +23,10 @@ const Param param[NPARAM] = {
     {"PACE", CC_PACE, K_LEVEL, U},        {"DRIFT", CC_DRIFT, K_LEVEL, U},
     {"EBB", CC_EBB, K_LEVEL, U},          {"PINGS", CC_PINGS, K_LEVEL, U},
     {"LOW CUT", CC_LOWCUT, K_LEVEL, U},   {"HIGH CUT", CC_HIGHCUT, K_LEVEL, U},
-    {"FILTER", CC_FILTER, K_FILTER, U | V},
+    {"FILTER", CC_FILTER, K_FILTER, U | V}, {"ATTACK", CC_ATTACK, K_TIME, U},
+    {"DECAY", CC_DECAY, K_TIME, U},       {"SUSTAIN", CC_SUSTAIN, K_LEVEL, U},
+    {"RELEASE", CC_RELEASE, K_TIME, U},   {"VELOCITY", CC_VELOCITY, K_LEVEL, U},
+    {"OWN KEYS", CC_KEYS, K_KEYS, U},
 };
 const char *const patch_name[8] = {"SINE", "FOLD", "HOLLOW", "REED", "GLASS", "BRASS", "TIDAL", "GROWL"};
 static const char *const RATIO[8] = {"1/2", "1", "3/2", "2", "5/2", "3", "4", "5"};
@@ -63,6 +67,7 @@ void param_step(int u, int p, int col, int d, int big)
     switch (k) {
     case K_WAVE: v = col ? (v + d + 5) % 5 : (v + d + 4) % 4; break;
     case K_FILTER: v = col ? (v + d + 9) % 9 : (v + d + 8) % 8; break;
+    case K_KEYS: v = d > 0 ? 127 : 0; break;
     case K_CHORD: v = (v + d + 4) % 4; break;
     case K_ROOT: v = clip(v + d, 26, 62); break;
     case K_ON: v = d > 0 ? 127 : 0; break;
@@ -89,6 +94,8 @@ void param_plain(int u, int p, int col)
     switch (param[p].kind) {
     case K_SOUND: case K_CHORD: case K_WAVE: case K_FILTER: case K_NOTE: break;
     case K_ON: return;
+    case K_KEYS: break;
+    case K_TIME: v = p == PR_RELEASE ? 107 : 96; break;
     case K_ROOT: v = 38; break;
     case K_RATIO: v = 24; break;
     case K_OCTAVE: case K_PAN: v = 64; break;
@@ -96,6 +103,8 @@ void param_plain(int u, int p, int col)
         v = col && param[p].kind == K_TIMBRE ? 64 : p == PR_CUTOFF ? 127 : p == PR_GATE ? 64 : 0;
         if (p == PR_LEVEL)
             v = 95;
+        if (p == PR_SUSTAIN || p == PR_VELOCITY)
+            v = p == PR_SUSTAIN ? 127 : 64;
         if (p == PR_VOLUME)
             return;
     }
@@ -116,6 +125,15 @@ void param_value_text(int p, int col, int v, char *out, int n)
     switch (param[p].kind) {
     case K_WAVE: snprintf(out, (size_t)n, "%s", col ? (v ? WAVE[(v - 1) & 3] : "=") : WAVE[v & 3]); break;
     case K_FILTER: snprintf(out, (size_t)n, "%s", col ? (v ? FILTER[(v - 1) & 7] : "=") : FILTER[v & 7]); break;
+    case K_KEYS: snprintf(out, (size_t)n, v >= 64 ? "WHILE HELD" : "STAY"); break;
+    case K_TIME: {                /* as the firmware has it: 4 ms to 10 s */
+        float s = 0.004f * exp2f(11.312f * (float)v / 127.0f);
+        if (s < 0.9995f)
+            snprintf(out, (size_t)n, "%d ms", (int)(s * 1000.0f + 0.5f));
+        else
+            snprintf(out, (size_t)n, "%.1f s", (double)s);
+        break;
+    }
     case K_CHORD: snprintf(out, (size_t)n, "%s", CHORD[v & 3]); break;
     case K_ROOT: note_text(v, out, n); break;
     case K_ON: snprintf(out, (size_t)n, v >= 64 ? "ON" : "OFF"); break;
