@@ -7,7 +7,7 @@ into the SP-1s so they keep them on their own.
 
 The SP-1s need none of it: they make all the sound, each out of its own jack, and their faders and buttons go on working.
 
-> **Not yet run on a real Brick Pro or SP-1.** It builds for the Brick Pro and is tested against the SP-1 firmware's own
+> **Not yet run on a real Brick Pro.** (The SP-1 firmware has been played on one SP-1, on its own.) It builds for the Brick Pro and is tested against the SP-1 firmware's own
 > code on a desktop (`make test`). Keep the volume low the first time.
 
 ![The front page](docs/front.png)
