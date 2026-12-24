@@ -26,9 +26,18 @@ const Param param[NPARAM] = {
     {"FILTER", CC_FILTER, K_FILTER, U | V}, {"ATTACK", CC_ATTACK, K_TIME, U},
     {"DECAY", CC_DECAY, K_TIME, U},       {"SUSTAIN", CC_SUSTAIN, K_LEVEL, U},
     {"RELEASE", CC_RELEASE, K_TIME, U},   {"VELOCITY", CC_VELOCITY, K_LEVEL, U},
-    {"OWN KEYS", CC_KEYS, K_KEYS, U},
+    {"KEYS", CC_KEYS, K_KEYS, U},         {"PLAY", CC_KEYS, K_PLAY, U},
 };
 const char *const patch_name[8] = {"SINE", "FOLD", "HOLLOW", "REED", "GLASS", "BRASS", "TIDAL", "GROWL"};
+const uint8_t how_cc[NHOW] = {CC_ATTACK, CC_DECAY, CC_SUSTAIN, CC_RELEASE, CC_VELOCITY, CC_KEYS};
+const How how[NPLAY] = {          /* (a time: 4 ms at 0, twice as long every 11) */
+    {"DRONE", {96, 96, 127, 107, 64, 0}},       /* 1.5 s in, 3 s out */
+    {"PLUCK", {0, 75, 0, 70, 100, 127}},        /* at once, 0.4 s and gone */
+    {"KEYS", {3, 92, 50, 67, 90, 127}},         /* falls over a second to a third, 0.25 s out */
+    {"BRASS", {44, 75, 95, 63, 70, 127}},       /* 60 ms in, stays up, 0.2 s out */
+    {"PAD", {81, 96, 110, 101, 40, 127}},       /* 0.6 s in, 2 s out */
+    {"ORGAN", {11, 64, 127, 37, 0, 127}},       /* on and off, every key alike */
+};
 static const char *const RATIO[8] = {"1/2", "1", "3/2", "2", "5/2", "3", "4", "5"};
 static const char *const WAVE[4] = {"SINE", "TRIANGLE", "SQUARE", "SAW"};
 static const char *const FILTER[8] = {"LOW", "SOFT LOW", "BAND", "WIDE BAND", "SOFT HIGH", "HIGH", "NOTCH", "PHASE"};
@@ -52,8 +61,29 @@ int param_at(int p, int col, int *bank, int *cc)
 
 int param_get(int u, int p, int col)
 {
-    int b, c;
+    int b, c, k, i;
+    if (param[p].kind == K_PLAY && !col) {
+        for (k = 0; k < NPLAY; k++) {
+            for (i = 0; i < NHOW && units_get(u, 0, how_cc[i]) == how[k].set[i]; i++) {}
+            if (i == NHOW)
+                return k;
+        }
+        k = units_get(u, 0, CC_KEYS);
+        return k < 0 ? -1 : k < 64 ? PLAY_MINE_DRONE : PLAY_MINE;
+    }
     return param_at(p, col, &b, &c) ? units_get(u, b, c) : -1;
+}
+
+void param_play(int u, int k)
+{
+    int i;
+    if (units_get(u, 0, CC_KEYS) < 0)       /* (firmware from before the envelopes) */
+        return;
+    if (units_get(u, 0, CC_KEYS) < 64 && k != PLAY_DRONE)
+        for (i = 0; i < NVOICE; i++)        /* a synth is silent till it is played */
+            units_set(u, 0, CC_ON + i, 0);
+    for (i = 0; i < NHOW; i++)
+        units_set(u, 0, how_cc[i], how[k].set[i]);
 }
 
 static int clip(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -62,6 +92,11 @@ static int octave(int v) { return v < 43 ? 0 : v < 85 ? 1 : 2; }
 void param_step(int u, int p, int col, int d, int big)
 {
     int b, c, v, k = param[p].kind;
+    if (k == K_PLAY && !col) {
+        if ((v = param_get(u, p, 0)) >= 0)
+            param_play(u, v >= NPLAY ? (d > 0 ? PLAY_KEYS : PLAY_DRONE) : (v + d + NPLAY) % NPLAY);
+        return;
+    }
     if (!param_at(p, col, &b, &c) || (v = units_get(u, b, c)) < 0)
         return;
     switch (k) {
@@ -91,6 +126,10 @@ void param_plain(int u, int p, int col)
     int b, c, v = 0;
     if (!param_at(p, col, &b, &c))
         return;
+    if (param[p].kind == K_PLAY) {
+        param_play(u, PLAY_DRONE);
+        return;
+    }
     switch (param[p].kind) {
     case K_SOUND: case K_CHORD: case K_WAVE: case K_FILTER: case K_NOTE: break;
     case K_ON: return;
@@ -126,6 +165,7 @@ void param_value_text(int p, int col, int v, char *out, int n)
     case K_WAVE: snprintf(out, (size_t)n, "%s", col ? (v ? WAVE[(v - 1) & 3] : "=") : WAVE[v & 3]); break;
     case K_FILTER: snprintf(out, (size_t)n, "%s", col ? (v ? FILTER[(v - 1) & 7] : "=") : FILTER[v & 7]); break;
     case K_KEYS: snprintf(out, (size_t)n, v >= 64 ? "WHILE HELD" : "STAY"); break;
+    case K_PLAY: snprintf(out, (size_t)n, "%s", v < NPLAY ? how[v].name : v == PLAY_MINE ? "MY SYNTH" : "MY DRONE"); break;
     case K_TIME: {                /* as the firmware has it: 4 ms to 10 s */
         float s = 0.004f * exp2f(11.312f * (float)v / 127.0f);
         if (s < 0.9995f)

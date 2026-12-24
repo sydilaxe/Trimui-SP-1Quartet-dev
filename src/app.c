@@ -16,15 +16,15 @@ static int held[NKEY];
 static char conf[460];
 static uint32_t ticked, dirty;
 
-const uint8_t main_item[NMAIN][2] = {{PR_SOUND, 0}, {PR_CHORD, 0}, {PR_ROOT, 0}, {PR_WAVE, 0}, {PR_FILTER, 0}, {PR_VOLUME, 0}, {PR_FOLD, 0},
+const uint8_t main_item[NMAIN][2] = {{PR_SOUND, 0}, {PR_PLAY, 0}, {PR_CHORD, 0}, {PR_ROOT, 0}, {PR_WAVE, 0}, {PR_FILTER, 0}, {PR_VOLUME, 0}, {PR_FOLD, 0},
                                      {PR_FM, 0}, {PR_CUTOFF, 0}, {PR_RESONANCE, 0}, {PR_ON, 1}, {PR_ON, 2}, {PR_ON, 3}, {PR_ON, 4}};
 const uint8_t deep_row[NDEEP] = {PR_WAVE, PR_MORPH, PR_FOLD, PR_SYMMETRY, PR_FOLDMOVE, PR_FM, PR_FINE, PR_FEEDBACK, PR_CROSS,
                                  PR_FILTER, PR_CUTOFF, PR_RESONANCE, PR_DRIVE, PR_GATE,
-                                 PR_ATTACK, PR_DECAY, PR_SUSTAIN, PR_RELEASE, PR_VELOCITY, PR_KEYS,
+                                 PR_PLAY, PR_ATTACK, PR_DECAY, PR_SUSTAIN, PR_RELEASE, PR_VELOCITY, PR_KEYS,
                                  PR_ON, PR_NOTE, PR_OCTAVE, PR_RATIO, PR_LEVEL, PR_PAN,
                                  PR_SLOPES, PR_PACE, PR_DRIFT, PR_EBB, PR_PINGS, PR_LOWCUT, PR_HIGHCUT,
                                  PR_SOUND, PR_CHORD, PR_ROOT, PR_VOLUME};
-const char *const menu_name[5] = {"SOUNDS", "MACROS", "SETUP", "KEYS OFF", "QUIT"};
+const char *const menu_name[NMENU] = {"SOUNDS", "MACROS", "SETUP", "DRONE / SYNTH", "KEYS OFF", "QUIT"};
 
 static void say(const char *f, ...)
 {
@@ -47,6 +47,44 @@ int app_one(void)
     return -1;
 }
 #define EACH(u) for (int u = 0; u < NU; u++) if (picked(u))
+
+int app_synth(void)
+{
+    int u = app_one();
+    return u >= 0 && units_get(u, 0, CC_KEYS) >= 64;
+}
+/* from a drone to a synth's voices, and back */
+static void drone_synth(void)
+{
+    const int to = app_synth() ? PLAY_DRONE : PLAY_KEYS;
+    if (app_one() < 0) {
+        say("NO SP-1");
+        return;
+    }
+    EACH(u)
+        param_play(u, to);
+    if (units_get(app_one(), 0, CC_KEYS) < 0)
+        say("THIS SP-1 NEEDS NEWER FIRMWARE FOR THAT");
+    else
+        say(to == PLAY_DRONE ? "DRONE: START BRINGS IT IN, KEYS STAY ON" : "SYNTH: PLAY THE KEYBOARD.  PLAY PICKS THE ENVELOPE");
+}
+
+static void motion(void)
+{
+    const int was = play.motion;
+    if (held[K_F1_]) {
+        if (play_motion_undo())
+            say(play.layers ? "THE LAST LAYER OFF: %d LEFT" : "THE LOOP IS GONE", play.layers);
+        return;
+    }
+    play_motion(1);
+    if (play.motion == M_OVER)
+        say("ADDING LAYER %d.  L3 R3 PICK WHAT THE STICKS MOVE", play.layers);
+    else if (was == M_LOOP)
+        say("%d LAYERS IS ALL THERE IS.  F1+F2 TAKES ONE OFF", NLAYER);
+    else if (was == M_REC && play.motion == M_LOOP)
+        say("LOOPING.  F2 ADDS A LAYER, HELD DOWN STOPS IT");
+}
 
 static void next_chord(void)
 {
@@ -296,7 +334,10 @@ static void setup_step(int d)
     case T_RANGE: ROUND(play.range, 3); break;
     case T_GLIDE: ROUND(play.glide, 3); break;
     case T_KEYS: ROUND(play.keys, NKEYS); break;
-    case T_LATCH: play.latch = !play.latch; play_keys_off(); break;
+    case T_PLAY:
+        EACH(u)
+            param_step(u, PR_PLAY, 0, d, 0);
+        return;
     default: return;
     }
 #undef ROUND
@@ -345,13 +386,14 @@ static void act(const PnAction *a, int key)
         break;
     case V_MENU:
         if (a->kind == PN_MOVE) {
-            app.menu = (app.menu + a->dy + 5) % 5;
+            app.menu = (app.menu + a->dy + NMENU) % NMENU;
         } else if (key == K_A_) {
             switch (app.menu) {
             case 0: open_view(V_SOUNDS); break;
             case 1: open_view(V_MACROS); break;
             case 2: open_view(V_SETUP); break;
-            case 3: play_keys_off(); open_view(V_MAIN); break;
+            case 3: drone_synth(); open_view(V_MAIN); break;
+            case 4: play_keys_off(); open_view(V_MAIN); break;
             default: app.quit = 1;
             }
         }
@@ -430,15 +472,23 @@ void app_key(int k, int down, uint32_t now)
         play.full = down;
         return;
     }
-    if (!down)
+    if (!down) {
+        if (k == K_F2_)
+            play_motion(0);
         return;
+    }
     memset(&a, 0, sizeof a);
     a.kind = PN_BUTTON;
     switch (k) {
-    case K_F2_: play_motion(); break;
+    case K_F2_: motion(); break;
     case K_L3_: play.pair[0] = (play.pair[0] + 1) % NPAIR; changed(); break;
     case K_R3_: play.pair[1] = (play.pair[1] + 1) % NPAIR; changed(); break;
-    case K_START_: play_onoff(app.sel ? app.sel - 1 : -1); break;
+    case K_START_:
+        if (held[K_F1_])
+            drone_synth();
+        else
+            play_onoff(app.sel ? app.sel - 1 : -1);
+        break;
     case K_MENU_:
         pn_release_all(&nav);
         open_view(app.view == V_MAIN ? V_MENU : app.view == V_NAME ? V_SOUNDS : V_MAIN);

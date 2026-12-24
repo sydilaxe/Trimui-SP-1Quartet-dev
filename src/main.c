@@ -73,7 +73,6 @@ static void take(void)
             units_rx(c.dev, c.b, c.n);
     }
 }
-static int send_to(int port, const uint8_t *b, int n) { return midi_send_to(port, b, n); }
 
 /* ---- the screen */
 
@@ -81,7 +80,7 @@ static SDL_Window *win;
 static SDL_Renderer *ren;
 static SDL_Texture *tex;
 static uint32_t px[UI_W * UI_H];
-static int remake, fails;
+static int remake, fails, whole = 1;          /* whole: the texture has nothing in it yet */
 static Uint32 rebuilt;
 
 static void make_screen(int renderer)
@@ -100,6 +99,7 @@ static void make_screen(int renderer)
     if (tex)
         SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
     rebuilt = SDL_GetTicks();
+    whole = 1;
 }
 /* MustardOS on the Brick Pro: the screen may stay dark once the window opens (double fork: never waited for) */
 static void screen_wake(void)
@@ -119,14 +119,27 @@ static void screen_wake(void)
     if (p > 0)
         waitpid(p, NULL, 0);
 }
+/* draws what changed, and shows it: nothing, most of the time */
 static void present(void)
 {
+    static UiRect r[UI_RECTS];
     static int frames;
-    int bad;
+    static Uint32 last;
+    int bad, i, n = ui_draw(px, UI_W, r);
     if (remake)
         make_screen(remake == 2);
     remake = 0;
-    bad = !tex || SDL_UpdateTexture(tex, NULL, px, UI_W * 4) < 0;
+    if (!n && !whole && tex && ren && frames > 60 && SDL_GetTicks() - last < 1000)
+        return;
+    last = SDL_GetTicks();
+    if (whole)
+        r[0] = (UiRect){0, 0, UI_W, UI_H}, n = 1;
+    bad = !tex;
+    for (i = 0; i < n && !bad; i++) {
+        const SDL_Rect to = {r[i].x, r[i].y, r[i].w, r[i].h};
+        bad = SDL_UpdateTexture(tex, &to, px + r[i].y * UI_W + r[i].x, UI_W * 4) < 0;
+    }
+    whole = bad;
     if (ren) {
         SDL_RenderClear(ren);
         bad |= !tex || SDL_RenderCopy(ren, tex, NULL, NULL) < 0;
@@ -151,9 +164,10 @@ int main(void)
         [BI_UP] = K_UP_ + 1, [BI_DOWN] = K_DOWN_ + 1, [BI_LEFT] = K_LEFT_ + 1, [BI_RIGHT] = K_RIGHT_ + 1, [BI_A] = K_A_ + 1,
         [BI_B] = K_B_ + 1, [BI_X] = K_X_ + 1, [BI_Y] = K_Y_ + 1, [BI_SELECT] = K_SELECT_ + 1, [BI_START] = K_START_ + 1,
         [BI_MENU] = K_MENU_ + 1, [BI_F1] = K_F1_ + 1, [BI_F2] = K_F2_ + 1, [BI_L3] = K_L3_ + 1, [BI_R3] = K_R3_ + 1};
-    const UnitsIo io = {midi_count, midi_port_name, send_to, play_midi};
+    const UnitsIo io = {midi_count, midi_port_name, midi_send_to, play_midi};
     const char *data = getenv("QUARTET_DATA"), *w = getenv("QUARTET_WINDOWED");
-    Uint32 drawn = 0, spent = 0, logged = 0;
+    Uint32 drawn = 0, spent = 0, all = 0, logged = 0;
+    int slow = 0;
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK) < 0) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
@@ -206,15 +220,19 @@ int main(void)
         app_tick(now);
         if (now - drawn >= 40) {              /* 25 a second; the leans go on between */
             drawn = now;
-            ui_draw(px, UI_W);
             present();
-            spent = SDL_GetTicks() - now > spent ? SDL_GetTicks() - now : spent;
+            now = SDL_GetTicks() - drawn;
+            spent = now > spent ? now : spent;
+            all += now;
+            slow += now > 15;
+            now += drawn;
         }
         if (now - logged > 10000) {
             logged = now;
-            fprintf(stderr, "%u s: %d ports, %d SP-1s, slowest frame %u ms, %u MIDI out dropped%s\n", now / 1000, midi_count(),
-                    units_count(), spent, midi_dropped(), overrun ? ", MIDI in overran" : "");
-            spent = 0;
+            fprintf(stderr, "%u s: %d ports, %d SP-1s, screen %u ms in 10 s, slowest %u, %d over 15, %u MIDI out dropped%s\n", now / 1000, midi_count(),
+                    units_count(), all, spent, slow, midi_dropped(), overrun ? ", MIDI in overran" : "");
+            spent = all = 0;
+            slow = 0;
             overrun = 0;
         }
     }

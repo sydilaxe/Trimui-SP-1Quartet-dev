@@ -22,16 +22,79 @@
 #define RED 0xD8232Au
 #define DARK 0x2A2B2Au
 
-static uint32_t *buf;
-static int stride;
+/* ---- zones: only what changed is drawn again. The pages below do not draw: each shape they ask for is written down,
+ * and marks the zones (squares of the screen) it touches. A zone whose shapes are not last time's is drawn, from the
+ * list, and handed to the screen; under a shape that covers a zone whole, nothing counts. So no page has to know what
+ * changed on it, and none can forget to say. */
 
-/* ---- shapes */
+#define ZONE 32
+#define ZW (UI_W / ZONE)
+#define ZH (UI_H / ZONE)
+enum { S_BOX, S_ROUND, S_TRIANGLE, S_WORDS, S_SHADE };
+typedef struct {
+    int kind, x0, y0, x1, y1;                       /* what it may touch, the ends not included */
+    int cx0, cy0, cx1, cy1;                         /* what it covers whole */
+    float x, y, w, h, r, line;
+    uint32_t c;
+    const Font *f;
+    int text;
+} Shape;
+#define NSHAPE 1200
+#define NTEXT 12000
+static Shape shape[NSHAPE];
+static char text[NTEXT];
+static int nshape, ntext;
+static uint64_t mark[ZH][ZW], shown[ZH][ZW];
+static uint32_t *buf, *last_buf;
+static int stride, last_stride;
+static int X0, Y0, X1, Y1;                          /* where drawing is let */
+
+static uint64_t mix(uint64_t h, uint64_t v)
+{
+    h = (h ^ v) * 0x9E3779B97F4A7C15u;
+    return h ^ (h >> 29);
+}
+static uint32_t bits(float f)
+{
+    uint32_t u;
+    memcpy(&u, &f, sizeof u);
+    return u;
+}
+static void note(Shape s, const char *words)
+{
+    uint64_t h;
+    int i, j, n = words ? (int)strlen(words) + 1 : 0;
+    s.x0 = s.x0 < 0 ? 0 : s.x0;
+    s.y0 = s.y0 < 0 ? 0 : s.y0;
+    s.x1 = s.x1 > UI_W ? UI_W : s.x1;
+    s.y1 = s.y1 > UI_H ? UI_H : s.y1;
+    if (s.x0 >= s.x1 || s.y0 >= s.y1 || nshape == NSHAPE || ntext + n > NTEXT)
+        return;
+    h = mix(mix((uint64_t)s.kind + 1, s.c), (uint64_t)(uintptr_t)s.f);
+    h = mix(h, (uint64_t)bits(s.x) << 32 | bits(s.y));
+    h = mix(h, (uint64_t)bits(s.w) << 32 | bits(s.h));
+    h = mix(h, (uint64_t)bits(s.r) << 32 | bits(s.line));
+    for (i = 0; i < n; i++)
+        h = mix(h, (uint8_t)words[i]);
+    if (n)
+        memcpy(text + ntext, words, (size_t)n);
+    s.text = ntext;
+    ntext += n;
+    shape[nshape++] = s;
+    for (j = s.y0 / ZONE; j <= (s.y1 - 1) / ZONE; j++)
+        for (i = s.x0 / ZONE; i <= (s.x1 - 1) / ZONE; i++) {
+            int whole = s.cx0 <= i * ZONE && s.cy0 <= j * ZONE && s.cx1 >= (i + 1) * ZONE && s.cy1 >= (j + 1) * ZONE;
+            mark[j][i] = mix(whole ? 0 : mark[j][i], h);
+        }
+}
+
+/* ---- shapes, as they are drawn */
 
 static void blend(int x, int y, uint32_t c, float a)
 {
     uint32_t *p, d;
     int k;
-    if (x < 0 || y < 0 || x >= UI_W || y >= UI_H || a <= 0.0f)
+    if (x < X0 || y < Y0 || x >= X1 || y >= Y1 || a <= 0.0f)
         return;
     p = buf + y * stride + x;
     k = a >= 1.0f ? 256 : (int)(a * 256.0f);
@@ -39,34 +102,42 @@ static void blend(int x, int y, uint32_t c, float a)
     *p = 0xFF000000u | ((((d & 0xFF00FFu) * (uint32_t)(256 - k) + (c & 0xFF00FFu) * (uint32_t)k) >> 8) & 0xFF00FFu) |
          ((((d & 0x00FF00u) * (uint32_t)(256 - k) + (c & 0x00FF00u) * (uint32_t)k) >> 8) & 0x00FF00u);
 }
-static void box(int x, int y, int w, int h, uint32_t c)
+static void draw_box(int x, int y, int x1, int y1, uint32_t c)
 {
     int i, j;
-    for (j = y < 0 ? 0 : y; j < y + h && j < UI_H; j++)
-        for (i = x < 0 ? 0 : x; i < x + w && i < UI_W; i++)
-            buf[j * stride + i] = 0xFF000000u | c;
+    x = x < X0 ? X0 : x;
+    y = y < Y0 ? Y0 : y;
+    x1 = x1 > X1 ? X1 : x1;
+    y1 = y1 > Y1 ? Y1 : y1;
+    c |= 0xFF000000u;
+    for (j = y; j < y1; j++) {
+        uint32_t *p = buf + j * stride;
+        for (i = x; i < x1; i++)
+            p[i] = c;
+    }
 }
-/* a box with round corners; line > 0: only its outline that thick */
-static void rbox(float x, float y, float w, float h, float r, uint32_t c, float line)
+static void draw_round(const Shape *s)
 {
-    int i, j, x0 = (int)x - 1, y0 = (int)y - 1, x1 = (int)(x + w) + 1, y1 = (int)(y + h) + 1;
+    const float x = s->x, y = s->y, w = s->w, h = s->h, r = s->r, line = s->line;
     float cx = x + w * 0.5f, cy = y + h * 0.5f, hx = w * 0.5f - r, hy = h * 0.5f - r;
-    for (j = y0; j <= y1; j++) {
-        /* most of a row is well inside: filled at once (this is what the A53 draws a frame with) */
-        float ry = fabsf((float)j + 0.5f - cy) - hy;
-        int in0 = x1 + 1, in1 = x1;
-        if (line <= 0.0f && ry < r - 1.5f) {
-            in0 = (int)(ry <= 0.0f ? x + 2 : x + r + 1);
-            in1 = (int)(ry <= 0.0f ? x + w - 2 : x + w - r - 1);
+    int i, j, x0 = s->x0 > X0 ? s->x0 : X0, x1 = s->x1 < X1 ? s->x1 : X1, y1 = s->y1 < Y1 ? s->y1 : Y1;
+    for (j = s->y0 > Y0 ? s->y0 : Y0; j < y1; j++) {
+        /* most of a row is well inside: filled at once */
+        float dy = fabsf((float)j + 0.5f - cy) - hy;
+        int in0 = 0, in1 = 0;
+        if (line <= 0.0f && dy < r - 1.5f) {
+            in0 = (int)(dy <= 0.0f ? x + 2 : x + r + 1);
+            in1 = (int)(dy <= 0.0f ? x + w - 2 : x + w - r - 1);
             if (in1 > in0)
-                box(in0, j, in1 - in0, 1, c);
-            else
-                in0 = x1 + 1;
+                draw_box(in0, j, in1, j + 1, s->c);
         }
-        for (i = x0; i <= x1; i++) {
-            if (i == in0)
-                i = in1;
-            float dx = fabsf((float)i + 0.5f - cx) - hx, dy = fabsf((float)j + 0.5f - cy) - hy, d;
+        for (i = x0; i < x1; i++) {
+            float dx, d;
+            if (i >= in0 && i < in1) {
+                i = in1 - 1;
+                continue;
+            }
+            dx = fabsf((float)i + 0.5f - cx) - hx;
             if (dx <= 0.0f || dy <= 0.0f)
                 d = (dx > dy ? dx : dy) - r;
             else
@@ -74,17 +145,91 @@ static void rbox(float x, float y, float w, float h, float r, uint32_t c, float 
             if (line > 0.0f)
                 d = fabsf(d + line * 0.5f) - line * 0.5f;
             if (d < 0.5f)
-                blend(i, j, c, 0.5f - d);
+                blend(i, j, s->c, 0.5f - d);
         }
     }
+}
+static void draw_triangle(const Shape *s)
+{
+    int i, j, x = (int)s->x, y = (int)s->y, n = (int)s->w;
+    for (j = 0; j < n; j++)
+        for (i = -n; i <= n; i++)
+            blend(x + i, y + j, s->c, (float)j * 0.58f + 0.5f - (float)(i < 0 ? -i : i));
+}
+static const Glyph *glyph(const Font *f, char c) { return &f->g[c < 32 || c > 126 ? 0 : c - 32]; }
+static void draw_words(const Shape *q)
+{
+    const char *s = text + q->text;
+    int i, j, x = (int)q->x, y = (int)q->y;
+    for (; *s; x += glyph(q->f, *s++)->adv) {
+        const Glyph *g = glyph(q->f, *s);
+        const uint8_t *p = q->f->px + g->at;
+        if (x >= X1 || x + g->w + 1 <= X0)
+            continue;
+        for (j = 0; j < q->f->h; j++)
+            for (i = 0; i < g->w; i += 2, p++) {
+                blend(x + i, y + j, q->c, (float)(*p >> 4) / 15.0f);
+                blend(x + i + 1, y + j, q->c, (float)(*p & 15) / 15.0f);
+            }
+    }
+}
+static void draw_shade(void)
+{
+    int i, j;
+    for (j = Y0; j < Y1; j++) {
+        uint32_t *p = buf + j * stride;
+        for (i = X0; i < X1; i++)
+            p[i] = 0xFF000000u | (((p[i] & 0xFEFEFEu) >> 1) + 0x101010u);
+    }
+}
+static void draw_zones(int x0, int y0, int x1, int y1)
+{
+    int k = nshape - 1;
+    X0 = x0;
+    Y0 = y0;
+    X1 = x1;
+    Y1 = y1;
+    while (k > 0 && !(shape[k].cx0 <= x0 && shape[k].cy0 <= y0 && shape[k].cx1 >= x1 && shape[k].cy1 >= y1))
+        k--;                                        /* from the last that covers it whole */
+    for (; k < nshape; k++) {
+        const Shape *s = &shape[k];
+        if (s->x0 >= x1 || s->x1 <= x0 || s->y0 >= y1 || s->y1 <= y0)
+            continue;
+        switch (s->kind) {
+        case S_BOX: draw_box(s->x0, s->y0, s->x1, s->y1, s->c); break;
+        case S_ROUND: draw_round(s); break;
+        case S_TRIANGLE: draw_triangle(s); break;
+        case S_WORDS: draw_words(s); break;
+        case S_SHADE: draw_shade(); break;
+        }
+    }
+}
+
+/* ---- shapes, as the pages ask for them */
+
+static void box(int x, int y, int w, int h, uint32_t c)
+{
+    note((Shape){.kind = S_BOX, .x0 = x, .y0 = y, .x1 = x + w, .y1 = y + h, .cx0 = x, .cy0 = y, .cx1 = x + w, .cy1 = y + h, .c = c},
+         NULL);
+}
+/* a box with round corners; line > 0: only its outline that thick */
+static void rbox(float x, float y, float w, float h, float r, uint32_t c, float line)
+{
+    Shape s = {.kind = S_ROUND, .x0 = (int)x - 1, .y0 = (int)y - 1, .x1 = (int)(x + w) + 2, .y1 = (int)(y + h) + 2,
+               .x = x, .y = y, .w = w, .h = h, .r = r, .line = line, .c = c};
+    if (line <= 0.0f) {                             /* (between its corners, up and down) */
+        s.cx0 = (int)x + 2;
+        s.cx1 = (int)(x + w) - 2;
+        s.cy0 = (int)(y + r) + 2;
+        s.cy1 = (int)(y + h - r) - 2;
+    }
+    note(s, NULL);
 }
 static void disc(float x, float y, float r, uint32_t c, float line) { rbox(x - r, y - r, 2 * r, 2 * r, r, c, line); }
 static void triangle(int x, int y, int s, uint32_t c)
 {
-    int i, j;
-    for (j = 0; j < s; j++)
-        for (i = -s; i <= s; i++)
-            blend(x + i, y + j, c, (float)j * 0.58f + 0.5f - (float)(i < 0 ? -i : i));
+    note((Shape){.kind = S_TRIANGLE, .x0 = x - s, .y0 = y, .x1 = x + s + 1, .y1 = y + s, .x = (float)x, .y = (float)y, .w = (float)s,
+                 .c = c}, NULL);
 }
 
 /* ---- words */
@@ -93,22 +238,16 @@ static int width(const Font *f, const char *s)
 {
     int w = 0;
     for (; *s; s++)
-        w += f->g[*s < 32 || *s > 126 ? 0 : *s - 32].adv;
+        w += glyph(f, *s)->adv;
     return w;
 }
 static void put(const Font *f, int x, int y, uint32_t c, const char *s)
 {
-    int i, j;
-    for (; *s; s++) {
-        const Glyph *g = &f->g[*s < 32 || *s > 126 ? 0 : *s - 32];
-        const uint8_t *p = f->px + g->at;
-        for (j = 0; j < f->h; j++)
-            for (i = 0; i < g->w; i += 2, p++) {
-                blend(x + i, y + j, c, (float)(*p >> 4) / 15.0f);
-                blend(x + i + 1, y + j, c, (float)(*p & 15) / 15.0f);
-            }
-        x += g->adv;
-    }
+    int at = x, end = x;
+    const char *p;
+    for (p = s; *p; at += glyph(f, *p++)->adv)
+        end = at + glyph(f, *p)->w + 1 > end ? at + glyph(f, *p)->w + 1 : end;
+    note((Shape){.kind = S_WORDS, .x0 = x, .y0 = y, .x1 = end, .y1 = y + f->h, .x = (float)x, .y = (float)y, .c = c, .f = f}, s);
 }
 static void put_mid(const Font *f, int x, int y, uint32_t c, const char *s) { put(f, x - width(f, s) / 2, y, c, s); }
 static void put_right(const Font *f, int x, int y, uint32_t c, const char *s) { put(f, x - width(f, s), y, c, s); }
@@ -124,7 +263,6 @@ static void put_fit(const Font *a, const Font *b, int x, int y, int w, uint32_t 
 
 #define FW 236
 #define FH 566
-#define FX(u) (22 + (u) * (FW + 12))
 #define FY 14
 #define SW 34                     /* the strip */
 
@@ -136,10 +274,22 @@ static float here_now(int u, int bank, int cc)       /* 0..1: the setting with w
 
 static void cursor(int x, int y, int w, int h) { rbox((float)x, (float)y, (float)w, (float)h, 7, RED, 3); }
 
+/* where an SP-1's face goes: those connected, side by side in the middle (with none, the four places) */
+static int face_x(int u)
+{
+    int n = units_count(), i, k = 0, gap;
+    if (!n)
+        return 22 + u * (FW + 12);
+    for (i = 0; i < u; i++)
+        k += units_here(i);
+    gap = n == 4 ? 12 : 28;
+    return (UI_W - n * FW - (n - 1) * gap) / 2 + k * (FW + gap);
+}
+
 static void unit_face(int u)
 {
     static const char *const FADER[4] = {"FOLD", "FM", "CUT", "RES"};
-    int x = FX(u), y = FY, i, sel = !app.sel || app.sel == u + 1, item = app.view == V_MAIN && sel ? app.item : -1;
+    int x = face_x(u), y = FY, i, sel = !app.sel || app.sel == u + 1, item = app.view == V_MAIN && sel ? app.item : -1;
     const Unit *q = &unit[u];
     char t[40];
     int recent = q->touched && app.now - q->touched < 900;
@@ -173,10 +323,10 @@ static void unit_face(int u)
     if (item == 0)
         cursor(x + 7, y + 30, FW - SW - 14, 44);
     put_fit(&F_BIG, &F_MID, x + 14, y + 32, FW - SW - 26, INK, sounds_label(u));
-    for (i = 1; i < 6; i++) {
-        int p = main_item[i][0], yy = y + 78 + (i - 1) * 25;
+    for (i = 1; i < 7; i++) {
+        int p = main_item[i][0], yy = y + 76 + (i - 1) * 21;
         if (item == i)
-            cursor(x + 7, yy - 2, FW - SW - 14, 26);
+            cursor(x + 7, yy - 1, FW - SW - 14, 24);
         put(&F_SMALL, x + 14, yy, FAINT, param[p].name);
         param_text(u, p, 0, t, sizeof t);
         put_right(width(&F_MID, t) > 112 ? &F_SMALL : &F_MID, x + FW - SW - 14, yy - 1, INK, t);
@@ -187,7 +337,7 @@ static void unit_face(int u)
         int cx = x + 30 + i * 47, top = y + 212, h = 166, cc = CC_FOLD + i, v = units_get(u, 0, cc);
         float now = here_now(u, 0, cc);
         int hot = recent && !q->touched_bank && q->touched_cc == cc;
-        if (item == 6 + i)
+        if (item == 7 + i)
             cursor(cx - 22, top - 10, 44, h + 48);
         rbox((float)cx - 9, (float)top, 18, (float)h, 9, SLOT, 0);
         if (v >= 0) {
@@ -205,7 +355,7 @@ static void unit_face(int u)
     /* the voices: a light (how open it is) over a button (on, pressed in) */
     for (i = 0; i < 4; i++) {
         int cx = x + 30 + i * 47, by = y + 462, on = units_get(u, 0, CC_ON + i) >= 64, m = q->meter[i];
-        if (item == 10 + i)
+        if (item == 11 + i)
             cursor(cx - 22, by - 42, 44, 124);
         disc((float)cx, (float)by - 22, 6, 0x4A4B49u, 0);
         if (m > 1)
@@ -231,7 +381,7 @@ static void stick(int s, int cx, int cy)
 
 static void foot(void)
 {
-    static const char *const MOTION[3] = {"F2 MOTION", "RECORDING", "LOOPING"};
+    static const char *const MOTION[4] = {"F2 MOTION", "RECORDING", "LOOPING", "ADDING"};
     int lay = play.layout, y = 600;
     const Pair *a = &pair[play.pair[0]], *b = &pair[play.pair[1]];
     const char *l = lay == L_PLACE ? "WHICH SP-1" : lay == L_VOICES ? "WHICH VOICE" : a->name;
@@ -256,8 +406,9 @@ static void foot(void)
     }
     disc(152, (float)y + 70, 6, play.held ? RED : 0xB5B4AEu, 0);
     put(&F_SMALL, 166, y + 60, play.held ? INK : FAINT, play.held ? "Y HOLDING" : "Y HOLD");
-    disc(UI_W - 152, (float)y + 70, 6, play.motion == M_REC ? RED : play.motion == M_LOOP ? DARK : 0xB5B4AEu, 0);
-    put_right(&F_SMALL, UI_W - 166, y + 60, play.motion ? INK : FAINT, MOTION[play.motion]);
+    disc(UI_W - 152, (float)y + 70, 6, play.motion == M_REC || play.motion == M_OVER ? RED : play.motion == M_LOOP ? DARK : 0xB5B4AEu, 0);
+    snprintf(t, sizeof t, play.layers > 1 ? "%s %d" : "%s", MOTION[play.motion], play.layers);
+    put_right(&F_SMALL, UI_W - 166, y + 60, play.motion ? INK : FAINT, t);
 
     if (app.now < app.say_until) {
         n = width(&F_MID, app.say);
@@ -286,11 +437,7 @@ static void help(const char *s)
 
 static void panel(int x, int y, int w, int h, const char *title)
 {
-    int i;
-    uint32_t *p;
-    for (i = 0, p = buf; i < UI_H; i++, p += stride)     /* the page behind, in shade */
-        for (int k = 0; k < UI_W; k++)
-            p[k] = 0xFF000000u | (((p[k] & 0xFEFEFEu) >> 1) + 0x101010u);
+    note((Shape){.kind = S_SHADE, .x1 = UI_W, .y1 = UI_H}, NULL);     /* the page behind, in shade */
     rbox((float)x, (float)y, (float)w, (float)h, 12, STRIP, 0);
     rbox((float)x, (float)y, (float)w - 40, (float)h, 12, FACE_LIT, 0);
     box(x + w - 52, y, 12, h, FACE_LIT);
@@ -329,7 +476,7 @@ static void deep(void)
     for (r = 0; r < 17; r++) {
         int k = app.top + r, p = deep_row[k];
         y = 82 + r * 37;
-        if (p == PR_ATTACK || p == PR_ON || p == PR_SLOPES || p == PR_SOUND)   /* (a group's first) */
+        if (p == PR_PLAY || p == PR_ON || p == PR_SLOPES || p == PR_SOUND)   /* (a group's first) */
             box(40, y - 3, 890, 1, EDGE);
         put(&F_MID, 42, y + 3, k == app.row ? RED : INK, param[p].name);
         for (c = 0; c < 5; c++) {
@@ -373,12 +520,12 @@ static void deep(void)
 static void menu(void)
 {
     int i;
-    panel(332, 170, 360, 330, "QUARTET");
-    for (i = 0; i < 5; i++) {
-        int y = 230 + i * 50;
+    panel(332, 150, 360, 380, "QUARTET");
+    for (i = 0; i < NMENU; i++) {
+        int y = 210 + i * 50;
         if (i == app.menu)
             rbox(346, (float)y, 294, 42, 8, DARK, 0);
-        put(&F_MID, 366, y + 9, i == app.menu ? WHITE : INK, menu_name[i]);
+        put(&F_MID, 366, y + 9, i == app.menu ? WHITE : INK, i != 3 || app_one() < 0 ? menu_name[i] : app_synth() ? "PLAY AS A DRONE" : "PLAY AS A SYNTH");
     }
     help("UP DOWN choose   A open   MENU back");
 }
@@ -483,7 +630,7 @@ static void macros_page(void)
 
 static void setup_page(void)
 {
-    static const char *const N[T_BIND] = {"STICKS", "STICK RANGE", "GLIDE", "KEYS GO TO", "A KEY"}, *const R[3] = {"FINE", "SUBTLE", "WIDE"},
+    static const char *const N[T_BIND] = {"STICKS", "STICK RANGE", "GLIDE", "KEYS GO TO", "PLAY AS"}, *const R[3] = {"FINE", "SUBTLE", "WIDE"},
                       *const G[3] = {"QUICK", "EASY", "SLOW"};
     int r;
     char t[60];
@@ -499,7 +646,11 @@ static void setup_page(void)
         if (k < T_BIND) {
             put(&F_MID, 92, y + 6, ink, N[k]);
             v = k == T_LAYOUT ? layout_name[play.layout] : k == T_RANGE ? R[play.range] : k == T_GLIDE ? G[play.glide]
-                : k == T_KEYS ? keys_name[play.keys] : play.latch ? "STAYS ON TILL PRESSED AGAIN" : "SOUNDS WHILE HELD";
+                : k == T_KEYS ? keys_name[play.keys] : t;
+            if (k == T_PLAY && app_one() >= 0)
+                param_text(app_one(), PR_PLAY, 0, t, sizeof t);
+            else if (k == T_PLAY)
+                t[0] = 0;
         } else {
             const Bind *b = &play.bind[k - T_BIND];
             snprintf(t, sizeof t, "%s%s", k - T_BIND < B_XY_X ? "KNOB: " : k - T_BIND < B_PAD1 ? "" : "PAD: ", bind_name[k - T_BIND]);
@@ -518,17 +669,16 @@ static void setup_page(void)
                            : "A learn from here down   SELECT forget   MENU back");
 }
 
-void ui_draw(uint32_t *px, int st)
+static void page(void)
 {
     int u;
-    buf = px;
-    stride = st;
     box(0, 0, UI_W, UI_H, TABLE);
     for (u = 0; u < NU; u++)
-        unit_face(u);
+        if (units_here(u) || !units_count())
+            unit_face(u);
     foot();
     if (app.view == V_MAIN)
-        help("LEFT RIGHT SP-1   UP DOWN control   X B change   A edit   START on/off   SELECT sticks   L3 R3 what they move   MENU");
+        help("LEFT RIGHT SP-1   UP DOWN X B change   A edit   START on/off   F1+START drone/synth   F2 loop   L3 R3 sticks   MENU");
     switch (app.view) {
     case V_DEEP: deep(); break;
     case V_MENU: menu(); break;
@@ -542,4 +692,44 @@ void ui_draw(uint32_t *px, int st)
         rbox((float)(UI_W - n) / 2 - 18, 694, (float)n + 36, 34, 17, RED, 0);
         put_mid(&F_MID, UI_W / 2, 699, WHITE, app.say);
     }
+}
+
+void ui_all(void) { last_buf = NULL; }
+
+int ui_draw(uint32_t *px, int st, UiRect *out)
+{
+    int i, j, n = 0, all = px != last_buf || st != last_stride;
+    static uint8_t now[ZH][ZW];
+    last_buf = buf = px;
+    last_stride = stride = st;
+    nshape = ntext = 0;
+    memset(mark, 0, sizeof mark);
+    page();
+    for (j = 0; j < ZH; j++)
+        for (i = 0; i < ZW; i++) {
+            now[j][i] = all || mark[j][i] != shown[j][i];
+            shown[j][i] = mark[j][i];
+        }
+    /* zones side by side go as one, and rows alike under each other */
+    for (j = 0; j < ZH; j++)
+        for (i = 0; i < ZW; i++) {
+            int a = i, b = j + 1, k, same = 1;
+            UiRect r;
+            if (!now[j][i])
+                continue;
+            while (i < ZW && now[j][i])
+                i++;
+            for (; b < ZH && same; b += same) {
+                for (k = a; k < i; k++)
+                    same &= now[b][k];
+                if (same)
+                    memset(&now[b][a], 0, (size_t)(i - a));
+            }
+            r = (UiRect){a * ZONE, j * ZONE, (i - a) * ZONE, (b - j) * ZONE};
+            draw_zones(r.x, r.y, r.x + r.w, r.y + r.h);
+            if (out)
+                out[n] = r;
+            n++;
+        }
+    return n;
 }

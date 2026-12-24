@@ -80,12 +80,14 @@ static void press(int k) { app_key(k, 1, t); run(20); app_key(k, 0, t); run(20);
 static void presses(int k, int n) { while (n--) press(k); }
 static void key(int st, int a, int b) { uint8_t m[3] = {(uint8_t)st, (uint8_t)a, (uint8_t)b}; int k; for (k = 0; k < nplug; k++) if (plug[k] < 0) units_rx(k, m, 3); run(20); }
 static void start(void) { UnitsIo io = {count, name, send_, play_midi}; units_init(&io); app_init(dir); }
+static void hold_keys(int v) { int u; for (u = 0; u < 4; u++) units_set(u, 0, CC_KEYS, v ? 127 : 0); run(100); }
 static void shot(const char *nm)
 {
     static uint32_t px[UI_W * UI_H];
     char p[500]; FILE *f; int i;
     memset(px, 0, sizeof px);
-    ui_draw(px, UI_W);
+    ui_all();
+    ui_draw(px, UI_W, NULL);
     for (i = 0; i < UI_W * UI_H; i++) if (px[i] >> 24 != 255) { check(0, "every pixel opaque"); break; }
     if (!shots) return;
     snprintf(p, sizeof p, "%s/%s.ppm", shots, nm);
@@ -181,7 +183,7 @@ int main(int c, char **a)
     /* a loop */
     press(K_F2_); for (i = 0; i < 100; i++) { app_stick(0, 0, sinf((float)i * 0.0628f)); run(20); } app_stick(0, 0, 0); press(K_F2_);
     { float lo = 0, hi = 0; for (i = 0; i < 300; i++) { run(20); float x = s[1].lean(CUTOFF); lo = x < lo ? x : lo; hi = x > hi ? x : hi; } check(play.motion == M_LOOP && hi > 0.08f && lo < -0.08f, "a movement, looping by itself"); }
-    press(K_F2_); run(8000); check(s[1].lean(CUTOFF) == 0, "stopped: back to nothing");
+    app_key(K_F2_, 1, t); run(900); app_key(K_F2_, 0, t); run(8000); check(s[1].lean(CUTOFF) == 0, "stopped: back to nothing");
 
     /* ---- the deep page */
     press(K_RIGHT_); press(K_A_); check(app.view == V_DEEP, "A: the deep page");
@@ -263,7 +265,7 @@ int main(int c, char **a)
     key(0x90, 62, 100); check(on_count() == 3, "the same key: let go");
     for (i = 0; i < 20; i++) { key(0x90, 40 + i, 100); } check(on_count() == 16, "more than sixteen: the oldest give way"); shot("9-playing");
     key(0xB0, 123, 0); run(100); check(on_count() == 0, "all notes off");
-    play.latch = 0; key(0x90, 50, 90); check(on_count() == 1, "held"); key(0x90, 50, 0); check(on_count() == 0, "let go");
+    hold_keys(1); key(0x90, 50, 90); check(on_count() == 1, "held"); key(0x90, 50, 0); check(on_count() == 0, "let go");
     play.keys = KEYS_STACK; key(0x90, 50, 90); check(on_count() == 4 && s[0].voice(0) + s[0].voice(1) + s[0].voice(2) + s[0].voice(3) == 1, "stacked: one on each"); key(0x80, 50, 0);
     play.keys = KEYS_ZONES; key(0x90, 48, 90); key(0x90, 72, 90); n = 0; for (k = 0; k < 4; k++) n += s[0].voice(k) * 1 + s[3].voice(k) * 10; check(n == 11, "zones: low on SP-1 1, high on SP-1 4"); key(0x80, 48, 0); key(0x80, 72, 0);
     play.keys = KEYS_ONE; play.chosen = 2; key(0x90, 55, 90); n = 0; for (k = 0; k < 4; k++) n += s[2].voice(k); check(n == 1 && on_count() == 1, "one: only the chosen"); key(0x80, 55, 0);
@@ -278,12 +280,40 @@ int main(int c, char **a)
 #define LOUD (fmaxf(fmaxf(s[0].level(0), s[0].level(1)), fmaxf(s[0].level(2), s[0].level(3))))
       key(0x90, 55, 127); run(2500); hard = LOUD; key(0x80, 55, 0); run(4000); key(0x90, 55, 50); run(2500); soft = LOUD; check(hard > 0.9f && soft < 0.35f && soft > 0.1f, "velocity: from the keyboard to the SP-1");
       key(0xB0, 64, 127); key(0x80, 55, 0); check(on_count() == 1, "the pedal holds it"); key(0xB0, 64, 0); check(on_count() == 0, "and lets go");
-      play.latch = 1; key(0x90, 55, 90); key(0x90, 55, 90); check(on_count() == 0, "KEYS STAY: again lets go");
-      units_set(0, 0, CC_SUSTAIN, 0); key(0x90, 55, 90); key(0x90, 55, 90); check(on_count() == 1, "with nothing sustained, again strikes"); play.latch = 0; key(0x80, 55, 0);
+      hold_keys(0); key(0x90, 55, 90); key(0x90, 55, 90); check(on_count() == 0, "KEYS STAY: again lets go");
+      units_set(0, 0, CC_SUSTAIN, 0); key(0x90, 55, 90); key(0x90, 55, 90); check(on_count() == 1, "with nothing sustained, again strikes"); hold_keys(1); key(0x80, 55, 0);
       f = sounds_store(-1, 1); units_set(0, 0, CC_SUSTAIN, 50); run(100); sounds_play(f, 1); run(800); check(units_get(0, 0, CC_SUSTAIN) == 0 && s[0].get(83) == 0, "a sound has its envelope");
       nn = 0; { char q[1400]; snprintf(q, sizeof q, "sed -i '/^0 7[0-9] /d' '%s/sounds/%s.txt'", dir, sound[f].name); nn = system(q); }
-      sounds_play(f, 1); run(800); check(!nn && units_get(0, 0, CC_SUSTAIN) == 127 && units_get(0, 0, CC_ATTACK) == 96, "one from before the envelopes: a drone's swell"); sounds_delete(f);
+      hold_keys(0); sounds_play(f, 1); run(800); check(!nn && units_get(0, 0, CC_SUSTAIN) == 127 && units_get(0, 0, CC_ATTACK) == 96, "one from before the envelopes: a drone's swell"); sounds_delete(f);
       { int was_sel = app.sel; while (app.view != V_MAIN) press(K_MENU_); while (app.sel != 1) press(K_RIGHT_); press(K_A_); deep_at(PR_VELOCITY, 0); presses(K_X_, 5); deep_at(PR_DECAY, 0); shot("10-envelope"); press(K_A_); while (app.sel != was_sel) press(K_RIGHT_); } }
+    /* a loop, layers over it on other settings */
+    { int was[3] = {play.pair[0], play.pair[1], play.layout}, p2; float cl, ch, x; play.layout = L_ALL; play.pair[0] = 0; play.pair[1] = 1; app_key(K_F2_, 1, t); run(900); if (play.motion) press(K_F2_); if (play.motion == M_OVER) press(K_F2_); if (play.motion) { app_key(K_F2_, 1, t); run(900); } app_key(K_F2_, 0, t); check(play.motion == M_IDLE && !play.layers, "F2 held: stopped");
+#define SPAN(ms) for (cl = 9, ch = -9, i = 0; i < (ms) / 20; i++) { run(20); x = s[0].lean(CUTOFF); cl = fminf(cl, x); ch = fmaxf(ch, x); }
+      units_set(0, 0, CC_FOLD, 64); press(K_F2_); app_stick(0, 0, 1); run(1500); app_stick(0, 0, 0); run(1500); press(K_F2_); check(play.motion == M_LOOP && play.layers == 1, "a loop of CUTOFF");
+      SPAN(4000) check(ch - cl > 0.1f, "it moves it"); { float was_c = ch - cl; p2 = play.pair[0]; press(K_F2_); check(play.motion == M_OVER, "F2 again: adding"); press(K_L3_); check(play.pair[0] != p2, "L3: other settings");
+        app_stick(0, 1, 0); run(1500); app_stick(0, 0, 0); run(500); press(K_F2_); check(play.motion == M_LOOP && play.layers == 2, "two layers"); run(3000);
+        play.pair[0] = 3; SPAN(4000) check(ch - cl > was_c * 0.8f, "the first as it was, whatever the sticks move now"); }
+      { float m0 = 9, m1 = -9; int cc = pair[1].x; for (i = 0; i < 200; i++) { run(20); x = play_now(0, 0, cc); m0 = fminf(m0, x); m1 = fmaxf(m1, x); } check(m1 - m0 > 0.1f, "and the second, on its own setting"); }
+      press(K_F2_); run(500); press(K_F2_); check(play.layers == 2, "nothing moved: no layer");
+      for (i = 0; i < 10; i++) { press(K_F2_); app_stick(1, 1, 0); run(100); app_stick(1, 0, 0); press(K_F2_); } check(play.layers == NLAYER && play.motion != M_IDLE, "eight at most");
+      if (play.motion == M_OVER) press(K_F2_);
+      app_key(K_F1_, 1, t); press(K_F2_); check(play.layers == NLAYER - 1, "F1 and F2: the last off"); app_key(K_F1_, 0, t); app_key(K_F2_, 1, t); run(900); app_key(K_F2_, 0, t); check(!play.motion && !play.layers, "held: all gone");
+      play.pair[0] = was[0]; play.pair[1] = was[1]; play.layout = was[2]; run(3000); }
+    { int np = nplug; const char *N2[4] = {"12-none", "13-one", "14-two", "15-three"}; int v = app.view; app.view = V_MAIN; for (i = 0; i < 4; i++) { nplug = i; run(3500); shot(N2[i]); } nplug = np; app.view = v; run(3500); check(units_count() == 4, "one, two and three SP-1s: in the middle"); }
+    /* drone and synth: a switch, the envelopes, some of each */
+    { int was_sel = app.sel; while (app.view != V_MAIN) press(K_MENU_); while (app.sel) press(K_RIGHT_); play.keys = KEYS_SPREAD; for (k = 0; k < 4; k++) param_play(k, PLAY_DRONE); play_keys_off(); if (!on_count()) press(K_START_); run(200);
+      check(on_count() > 0 && !app_synth(), "a drone, sounding");
+      app_key(K_F1_, 1, t); press(K_START_); app_key(K_F1_, 0, t); run(200); check(app_synth() && on_count() == 0, "F1 and START: a synth, silent till it is played");
+      key(0x90, 60, 90); key(0x90, 64, 90); key(0x90, 67, 90); check(on_count() == 3, "a chord held"); shot("11-synth"); key(0x80, 60, 0); key(0x80, 64, 0); key(0x80, 67, 0); check(on_count() == 0, "and let go");
+      item(PR_PLAY, 0); for (i = 0; i < NPLAY; i++) { char w[20]; press(K_X_); param_text(0, PR_PLAY, 0, w, sizeof w); check(!strcmp(w, how[(PLAY_KEYS + 1 + i) % NPLAY].name), w); }
+      for (k = 0; k < 4; k++) param_play(k, PLAY_PLUCK); run(200); key(0x90, 60, 127); { float top = 0, l; for (i = 0; i < 5; i++) { l = 0; for (k = 0; k < 4; k++) for (n = 0; n < 4; n++) l = fmaxf(l, s[k].level(n)); top = fmaxf(top, l); run(20); }
+        run(16000); l = 0; for (k = 0; k < 4; k++) for (n = 0; n < 4; n++) l = fmaxf(l, s[k].level(n));  check(top > 0.5f && l < 0.05f, "PLUCK: there at once, gone in two seconds with the key held"); } key(0x80, 60, 0);
+      param_play(3, PLAY_DRONE); for (k = 0; k < 4; k++) units_set(3, 0, CC_ON + k, 127); run(200); const int note3 = units_get(3, 1, CC_NOTE); for (i = 0; i < 14; i++) key(0x90, 50 + i, 90); for (n = 0, k = 0; k < 4; k++) n += s[3].voice(k); check(n == 4 && units_get(3, 1, CC_NOTE) == note3 && on_count() == 16, "one drones on while the others are played");
+      for (i = 0; i < 14; i++) key(0x80, 50 + i, 0); check(on_count() == 4, "and is all that is left");
+      units_set(0, 0, CC_DECAY, 60); run(100); k = sounds_store(-1, 1); check(param_get(0, PR_PLAY, 0) == PLAY_MINE, "an envelope of one's own"); param_play(0, PLAY_DRONE); run(100); for (i = 0; i < 4; i++) units_set(0, 0, CC_ON + i, 127); run(100);
+      sounds_play(k, 1); run(800); check(units_get(0, 0, CC_KEYS) == 127 && units_get(0, 0, CC_DECAY) == 60 && !s[0].voice(0), "a synth's sound brings its envelope");
+      n = sounds_store(-1, 4); sounds_play(n, 1); run(800); check(units_get(0, 0, CC_KEYS) == 127 && units_get(0, 0, CC_DECAY) == 60, "a drone's sound gives a synth its timbre alone");
+      units_set(3, 0, CC_KEYS, 0); play_onoff(3); for (k = 0; k < 4; k++) param_play(k, PLAY_DRONE); run(300); while (app.sel != was_sel) press(K_RIGHT_); }
     key(0x99, 37, 90); run(100); check(on_count() == 4 && s[1].voice(0), "a pad: SP-1 2 on");
     /* the app dies: leans stand up by themselves */
     play.macro[0].value = 1; run(2000); check(s[1].lean(4) != 0, "leaning");
@@ -292,18 +322,25 @@ int main(int c, char **a)
     run(6000); check(s[1].lean(4) != 0, "and back: it takes up again");
     check(lost == 0, "nothing sent to nowhere");
     /* any buttons, in any order */
-    srand(3);
+    srand(3); { int drew = 0, badz = 0;
     for (i = 0; i < 20000; i++) {
         k = rand() % NKEY;
         if (app.quit) app.quit = 0;
         app_key(k, rand() & 1, t);
         if (rand() % 9 == 0) app_stick(rand() & 1, (float)(rand() % 201 - 100) / 100, (float)(rand() % 201 - 100) / 100);
         if (rand() % 5 == 0) { t += 10; for (n = 0; n < NS; n++) s[n].run(t); deliver(); app_tick(t); }
-        if (rand() % 400 == 0) { static uint32_t px[UI_W * UI_H]; ui_draw(px, UI_W); }
+        if (rand() % 160 == 0) {     /* only what changed, against all of it */
+            static uint32_t a[UI_W * UI_H], b[UI_W * UI_H], was[UI_W * UI_H]; static UiRect r[UI_RECTS]; int q, x, y;
+            if (!drew) ui_all();
+            n = ui_draw(a, UI_W, r); drew++;
+            for (q = 0; q < n; q++) for (y = r[q].y; y < r[q].y + r[q].h; y++) memcpy(was + y * UI_W + r[q].x, a + y * UI_W + r[q].x, (size_t)r[q].w * 4);
+            if (memcmp(was, a, sizeof a)) badz++;
+            if (rand() % 4 == 0) { ui_draw(b, UI_W, NULL); if (memcmp(a, b, sizeof a)) badz++; ui_draw(a, UI_W, NULL); memcpy(was, a, sizeof a); }
+        }
         if (rand() % 700 == 0) { nplug = rand() % 6; }
         if (nsound > 300) break;
     }
-    check(1, "twenty thousand presses of anything");
+    check(1, "twenty thousand presses of anything"); check(drew > 50 && !badz, "the screen, a zone at a time, is what it is drawn whole"); }
     printf("PASS: %d failed\n", fails);
     return fails != 0;
 }

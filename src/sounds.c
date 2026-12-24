@@ -23,8 +23,6 @@ static Label label[NU];
 static struct { uint32_t id; int slot; char name[NAMELEN]; } slotname[NSLOTNAME];
 static int nslotname;
 
-/* the envelope, and what it is in a sound from before there were any: a drone's swell */
-static const uint8_t PLAYS[5] = {CC_ATTACK, CC_DECAY, CC_SUSTAIN, CC_RELEASE, CC_VELOCITY}, PLAIN[5] = {96, 96, 127, 107, 64};
 /* everything a sound is, in the order it must go: the chord first (it takes the voices' notes back) */
 static int keys(Set *k)
 {
@@ -35,7 +33,7 @@ static int keys(Set *k)
     for (i = 0; i < 4; i++) ADD(0, U[i]);
     for (i = CC_FOLD; i <= CC_HIGHCUT; i++) ADD(0, i);
     for (i = CC_MORPH; i <= CC_GATE; i++) ADD(0, i);
-    for (i = 0; i < 5; i++) ADD(0, PLAYS[i]);
+    for (i = 0; i < NHOW; i++) ADD(0, how_cc[i]);
     for (i = CC_LEVEL; i < CC_LEVEL + 16; i++) ADD(0, i);
     for (b = 1; b < BANKS; b++) {
         for (i = 0; i < 8; i++) ADD(b, T[i]);
@@ -121,15 +119,43 @@ void sounds_init(const char *d)
     qsort(sound, (size_t)nsound, sizeof sound[0], by_name);
 }
 
-/* a number an older sound may not have, at what it was then */
-static void unless(Wait *w, int bank, int cc, int val)
+/* a number that is to be in it: at val unless it has one already, or whatever it has */
+static int has(const Wait *w, int bank, int cc)
 {
     int k;
     for (k = 0; k < w->n; k++)
         if (w->s[k].bank == bank && w->s[k].cc == cc)
-            return;
-    if (w->n < MAXSET)
+            return w->s[k].val;
+    return -1;
+}
+static void put_in(Wait *w, int bank, int cc, int val, int over)
+{
+    int k;
+    for (k = 0; k < w->n && (w->s[k].bank != bank || w->s[k].cc != cc); k++) {}
+    if (k == w->n && w->n < MAXSET)
         w->s[w->n++] = (Set){(uint8_t)bank, (uint8_t)cc, (uint8_t)val};
+    else if (over && k < w->n)
+        w->s[k].val = (uint8_t)val;
+}
+
+/* how it is played. A drone's sound on an SP-1 being played as a synth gives it its timbre, and leaves it a synth; a synth's
+ * sound brings its envelope along. From before there were envelopes: a drone */
+static void played(Wait *w, int u)
+{
+    const int synth = units_get(u, 0, CC_KEYS) >= 64, was = has(w, 0, CC_KEYS);
+    int k, drone = was >= 0 && was < 64;
+    if (was < 0) {
+        for (k = 0; k < NHOW - 1 && (has(w, 0, how_cc[k]) < 0 || has(w, 0, how_cc[k]) == how[PLAY_DRONE].set[k]); k++) {}
+        drone = k == NHOW - 1;
+    }
+    for (k = 0; k < NHOW; k++)
+        if (synth && (drone || how_cc[k] == CC_KEYS))
+            put_in(w, 0, how_cc[k], units_get(u, 0, how_cc[k]), drone);
+        else
+            put_in(w, 0, how_cc[k], how[PLAY_DRONE].set[k], 0);
+    if (!synth && was >= 64)
+        for (k = 0; k < NVOICE; k++)      /* silent till it is played */
+            put_in(w, 0, CC_ON + k, 0, 1);
 }
 
 static void call(int u, const char *name)
@@ -152,9 +178,8 @@ int sounds_play(int i, int sel)
         if (!read_sound(sound[i].name, u % sound[i].parts, w->s, &w->n) || !w->n)
             continue;
         for (k = 0; k < BANKS; k++)
-            unless(w, k, CC_FILTER, 0);
-        for (k = 0; k < 5; k++)
-            unless(w, 0, PLAYS[k], PLAIN[k]);
+            put_in(w, k, CC_FILTER, 0, 0);
+        played(w, u);
         w->at = 0;
         call(u, sound[i].name);
         ok = 1;

@@ -10,10 +10,11 @@
 #define NTARGET 4
 #define TICK_MS 20
 #define LOOP_MAX 3000             /* a minute */
+#define NLAYER 8
 
 enum { L_ALL, L_HALVES, L_PLACE, L_VOICES, NLAYOUT };      /* what the sticks play */
 enum { KEYS_SPREAD, KEYS_STACK, KEYS_ZONES, KEYS_ONE, NKEYS };
-enum { M_IDLE, M_REC, M_LOOP };
+enum { M_IDLE, M_REC, M_LOOP, M_OVER };
 
 typedef struct { const char *name; int x, y; } Pair;       /* control changes; 128 + m: macro m */
 #define NPAIR 10
@@ -32,14 +33,14 @@ typedef struct { uint8_t st, num; } Bind;                  /* st 0: none; else t
 
 typedef struct {
     int layout, pair[2], range, glide;                     /* range, glide: 0..2 */
-    int keys, latch;
+    int keys;
     Macro macro[NMACRO];
     Bind bind[NBIND];
     /* now */
     float stick[2][2];                                     /* x, y as they are */
     int full;                                              /* F1 */
     int held;
-    int motion, loop_n, loop_at;
+    int motion, loop_n, loop_at, layers;                   /* the loop: its length, where it is, what is laid over it */
     int learn;                                             /* the binding waiting for a knob or pad, -1 none */
     int chosen;                                            /* the unit KEYS_ONE plays */
     float out[2][2];                                       /* what the sticks and the loop do now, for the screen */
@@ -49,7 +50,10 @@ extern Play play;
 void play_init(void);
 void play_tick(void);                                      /* every TICK_MS */
 void play_hold(void);                                      /* the movement stays as it is; again: lets go */
-void play_motion(void);                                    /* record, loop, stop */
+/* the sticks' movement: record, loop, then add a layer to the loop, and loop on. Held down: stop, all of it gone. Each layer
+ * moves what the sticks moved when it was made */
+void play_motion(int down);
+int play_motion_undo(void);                                /* the last layer off; 0 if there was none */
 void play_midi(uint8_t st, uint8_t d1, uint8_t d2);        /* from a keyboard */
 void play_onoff(int u);                                    /* every voice off, or back on; -1: all units */
 void play_keys_off(void);

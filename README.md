@@ -36,13 +36,13 @@ Only the front panel is used. The bottom line of each page says what its buttons
 | L3 / R3 | what that stick moves: also symmetry, slopes, drift, pace, morph, drive, feedback, cross, fine, fold move, low and high cut, the macros |
 | F1 held | the sticks' full range |
 | Y | holds the sound where the sticks have it; the sticks go on from there. Again: lets go |
-| F2 | records a stick movement; again, loops it (up to a minute); again, stops |
+| F2 | records a stick movement; again, loops it (up to a minute); again, adds a layer. Held down: stops. F1+F2: the last layer off |
 | SELECT | what the sticks play: all four / two each / left where, right tone / left which voice, right tone |
 | LEFT RIGHT | every SP-1, or one |
 | UP DOWN | which control |
 | X / B | up / down. On every SP-1 at once each moves from where it was, so they stay different |
 | A | the edit page |
-| START | the chosen SP-1s off, or back on |
+| START | the chosen SP-1s off, or back on. F1+START: drone or synth |
 | MENU | sounds, macros, setup, quit |
 
 The red mark on a fader is where the sticks have it; the white cap is where it is set.
@@ -70,6 +70,13 @@ MORPH, SYMMETRY, FEEDBACK, CROSS, DRIVE, filter and note.
 
 Whatever would lose a sound asks for the same button twice.
 
+## A movement, looped, and more on top
+
+F2 records what the sticks do; F2 again loops it. While it loops, **F2 adds a layer**: play the sticks along, for as many
+turns as you like, then F2. L3 and R3 pick what the sticks move, and each layer goes on moving what they moved when it was
+made, so one can sweep CUTOFF while the next bends FM. Eight layers at most. F1 and F2 takes the last one off; F2 held
+down stops it all.
+
 ## Macros
 
 ![The macros](docs/macros.png)
@@ -80,13 +87,20 @@ them here with X and B, from a keyboard's knobs, or with the sticks (L3 / R3).
 ## A MIDI keyboard
 
 Any USB MIDI keyboard plays notes. They are shared among the SP-1s' voices: **spread** (each new note to the SP-1 with
-the most voices free), **stack** (one on each), **zones** (low to high across them) or **one unit**. A key stays on till it
-is pressed again, or sounds while held (SETUP, `A KEY`); a sustain pedal holds what is let go.
+the most voices free), **stack** (one on each), **zones** (low to high across them) or **one unit**. A sustain pedal holds
+what is let go.
 
-**Playing it like a keyboard**: A for the edit page, down to ATTACK, DECAY, SUSTAIN, RELEASE and VELOCITY (how much softer and
-duller a soft key is). With every SP-1 chosen they move together. They start as a slow drone swell. For something struck:
-ATTACK and SUSTAIN down, DECAY about 300 ms. They are saved with a sound. OWN KEYS is for a keyboard and an SP-1 with no
-Brick between them; here SETUP's `A KEY` counts. All of this needs SP-1 firmware that has it.
+**Drone or synth.** F1 and START (or MENU, `PLAY AS A SYNTH`) switches between the two, for every SP-1 or the one chosen:
+
+- **Drone**: START brings its chord in slowly, and a key stays on till it is pressed again.
+- **Synth**: silent till it is played, and a note sounds while its key is held. PLAY, on the front page under the sound's
+  name, picks an envelope: **PLUCK** (at once, 0.4 s and gone), **KEYS** (falls to a third, short end), **BRASS** (a soft
+  start, stays up), **PAD** (0.6 s in, 2 s out), **ORGAN** (on and off, every key alike).
+
+ATTACK, DECAY, SUSTAIN, RELEASE and VELOCITY, on the edit page, change it from there (PLAY then says MY SYNTH). With some SP-1s
+as synths and others as drones, the keys go to the synths and the others drone on. A sound saved from a synth brings its
+envelope back; a drone's sound on a synth gives it the timbre alone. Kept in an SP-1's slot, it plays the same way from a
+keyboard with no Brick. All of this needs SP-1 firmware that has envelopes.
 
 Its knobs and pads are learned, not assumed. For the Korg nanoKEY Studio: MENU, SETUP, down to `KNOB: MACRO 1`, press A,
 then turn the eight knobs, slide across and then up the X/Y pad, and press the eight pads, in that order. It goes from

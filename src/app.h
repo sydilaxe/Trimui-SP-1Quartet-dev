@@ -31,17 +31,19 @@ typedef struct {
 } App;
 extern App app;
 
-#define NMAIN 14
+#define NMAIN 15
+#define NMENU 6
 extern const uint8_t main_item[NMAIN][2];     /* a param, and its column */
 #define NDEEP (NPARAM)
 extern const uint8_t deep_row[NDEEP];
-extern const char *const menu_name[5];
+extern const char *const menu_name[NMENU];
 enum { S_SLOTS = 0, S_RESET = 4, S_NEW = 5, S_LIB = 6 };
-enum { T_LAYOUT, T_RANGE, T_GLIDE, T_KEYS, T_LATCH, T_BIND, NSETUP = T_BIND + NBIND };
+enum { T_LAYOUT, T_RANGE, T_GLIDE, T_KEYS, T_PLAY, T_BIND, NSETUP = T_BIND + NBIND };
 
 void app_init(const char *data);              /* the folder its files are in */
 void app_key(int key, int down, uint32_t now);
 void app_stick(int s, float x, float y);
 void app_tick(uint32_t now);                  /* often; does its work every TICK_MS */
 void app_save(void);
+int app_synth(void);                          /* is what is chosen (the first of it) played as a synth? */
 int app_one(void);                            /* the unit the numbers shown are from (0..3), -1 none */

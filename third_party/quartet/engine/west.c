@@ -155,7 +155,6 @@ static float ebb_ph, ebb_g, ping_wait;
 static float dcl, dcr, peak;
 static float sent[NV][N];                /* what each voice bends the next with */
 static volatile float v_gate[NV], v_ping, v_peak;
-static struct { float l1, l2, r1, r2; } hp, lp;
 
 static uint32_t unit_id, rng;
 static float un_tune, un_pace[NV + 1], un_side;
@@ -179,13 +178,12 @@ static void unit_init(void)
     un_pace[NV] = 1.0f + 0.25f * rndf(&rng);
 }
 
-/* the two cuts: a state-variable filter (Butterworth, trapezoidal), faded in over the fader's first twentieth */
-static void cut(float *s, float amt, float hz, int high, float *l, float *r)
+/* the two cuts: a state-variable filter (Butterworth, trapezoidal), faded in over the fader's first twentieth. Its
+ * numbers slide over a block when they move: in steps they would be heard */
+typedef struct { float s[4], c[6]; int on; } cut_t;
+INL void cut_run(float *s, float *c, const float *dc, const int moves, float *l, float *r)
 {
-    float g = tanf(PI * hz / FS), wet = clampf(amt * 20.0f, 0.0f, 1.0f);
-    float a1 = 1.0f / (1.0f + g * (g + 1.41421356f)), a2 = g * a1, a3 = g * a2;
-    float d = high ? 1.0f : 1.0f - wet, b = high ? -1.41421356f * wet : 0.0f, w = high ? -wet : wet;
-    float l1 = s[0], l2 = s[1], r1 = s[2], r2 = s[3];
+    float a1 = c[0], a2 = c[1], a3 = c[2], d = c[3], b = c[4], w = c[5], l1 = s[0], l2 = s[1], r1 = s[2], r2 = s[3];
     uint32_t i;
     for (i = 0; i < N; i++) {
         float x = l[i], v3 = x - l2, v1 = a1 * l1 + a2 * v3, v2 = l2 + a2 * l1 + a3 * v3;
@@ -199,11 +197,50 @@ static void cut(float *s, float amt, float hz, int high, float *l, float *r)
         r1 = 2.0f * v1 - r1;
         r2 = 2.0f * v2 - r2;
         r[i] = d * x + b * v1 + w * v2;
+        if (moves) {
+            a1 += dc[0];
+            a2 += dc[1];
+            a3 += dc[2];
+            d += dc[3];
+            b += dc[4];
+            w += dc[5];
+        }
     }
     s[0] = l1;
     s[1] = l2;
     s[2] = r1;
     s[3] = r2;
+}
+static cut_t hp, lp;
+static void cut(cut_t *f, float amt, float hz, int high, float *l, float *r)
+{
+    float g = tanf(PI * hz / FS), wet = clampf(amt * 20.0f, 0.0f, 1.0f), to[6], dc[6];
+    int i, moves = 0;
+    if (amt <= 0.0f && !f->on)
+        return;
+    to[0] = 1.0f / (1.0f + g * (g + 1.41421356f));
+    to[1] = g * to[0];
+    to[2] = g * to[1];
+    to[3] = high ? 1.0f : 1.0f - wet;
+    to[4] = high ? -1.41421356f * wet : 0.0f;
+    to[5] = high ? -wet : wet;
+    if (!f->on) {                        /* from out of the path: nothing of it yet */
+        for (i = 0; i < 4; i++)
+            f->s[i] = 0.0f;
+        for (i = 0; i < 6; i++)
+            f->c[i] = i < 3 ? to[i] : i == 3 ? 1.0f : 0.0f;
+    }
+    for (i = 0; i < 6; i++) {
+        dc[i] = (to[i] - f->c[i]) * (1.0f / (float)N);
+        moves |= dc[i] != 0.0f;
+    }
+    if (moves)
+        cut_run(f->s, f->c, dc, 1, l, r);
+    else
+        cut_run(f->s, f->c, dc, 0, l, r);
+    for (i = 0; i < 6; i++)
+        f->c[i] = to[i];
+    f->on = amt > 0.0f;                  /* (its last block takes it back out) */
 }
 
 /* a voice's own steps: OCTAVE's -1, 0, +1 and RATIO's eight */
@@ -730,14 +767,8 @@ static void block(float *l, float *r)
             l[i] = r[i] = 0.0f;
     }
     v_peak = peak;
-    if (P[W_LOWCUT] > 0.001f)
-        cut(&hp.l1, P[W_LOWCUT], 25.0f * exp2f(4.5849625f * P[W_LOWCUT]), 1, l, r);        /* 25 .. 600 Hz */
-    else
-        hp.l1 = hp.l2 = hp.r1 = hp.r2 = 0.0f;
-    if (P[W_HIGHCUT] > 0.001f)
-        cut(&lp.l1, P[W_HIGHCUT], 16000.0f * exp2f(-5.6438562f * P[W_HIGHCUT]), 0, l, r);   /* 16 kHz .. 320 Hz */
-    else
-        lp.l1 = lp.l2 = lp.r1 = lp.r2 = 0.0f;
+    cut(&hp, P[W_LOWCUT], 25.0f * exp2f(4.5849625f * P[W_LOWCUT]), 1, l, r);            /* 25 .. 600 Hz */
+    cut(&lp, P[W_HIGHCUT], 16000.0f * exp2f(-5.6438562f * P[W_HIGHCUT]), 0, l, r);      /* 16 kHz .. 320 Hz */
 }
 
 void west_render(float *l, float *r, uint32_t n)
@@ -845,7 +876,7 @@ void west_init(void)
     ebb_g = 1.0f;
     ping_wait = -1.0f;
     dcl = dcr = peak = 0.0f;
-    hp.l1 = hp.l2 = hp.r1 = hp.r2 = lp.l1 = lp.l2 = lp.r1 = lp.r2 = 0.0f;
+    hp.on = lp.on = 0;
     st.chord = 0;
     st.root = 38;                        /* D2 */
     st.on = 0;

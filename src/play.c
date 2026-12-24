@@ -25,9 +25,10 @@ const char *const bind_name[NBIND] = {"MACRO 1", "MACRO 2", "MACRO 3", "MACRO 4"
 static const float RANGE[3] = {0.12f, 0.25f, 0.5f}, GLIDE[3] = {0.12f, 0.5f, 1.8f};
 
 typedef struct { float v[2][2]; int layout, pair[2]; } Hand;
-static Hand base, looped;
+static Hand base;
 static int blocked[2];                                    /* after HOLD, a stick is nothing till it is let go */
-static float loop[LOOP_MAX][2][2];
+static struct { Hand how; int touched; float at[LOOP_MAX][2][2]; } layer[NLAYER];
+static int motion_down;                                   /* ticks the button has been down; 0 up */
 static float knob[4], xy[2];                              /* a keyboard's: FOLD.. leans, and its X/Y pad */
 static int xy_on;
 #define CELLS 20                                          /* CC 12..31 */
@@ -62,7 +63,6 @@ void play_init(void)
     memcpy(play.macro, M, sizeof M);
     play.pair[1] = 1;
     play.range = play.glide = 1;
-    play.latch = 1;
     play.learn = -1;
     pedal = 0;
     for (u = 0; u < NU; u++)
@@ -168,20 +168,78 @@ void play_hold(void)
     blocked[0] = blocked[1] = 1;
 }
 
-void play_motion(void)
+static int same(const Hand *a, const Hand *b)
 {
-    if (play.motion == M_IDLE) {
-        play.motion = M_REC;
-        play.loop_n = 0;
-        looped.layout = play.layout;
-        looped.pair[0] = play.pair[0];
-        looped.pair[1] = play.pair[1];
-    } else if (play.motion == M_REC && play.loop_n > 5) {
-        play.motion = M_LOOP;
-        play.loop_at = 0;
-    } else {
-        play.motion = M_IDLE;
+    return a->layout == b->layout && a->pair[0] == b->pair[0] && a->pair[1] == b->pair[1];
+}
+static int new_layer(void)
+{
+    if (play.layers == NLAYER)
+        return 0;
+    memset(&layer[play.layers], 0, sizeof layer[0]);
+    now_hand(&layer[play.layers++].how);
+    return 1;
+}
+/* where the sticks are, into the layer being made, on top of what an earlier turn of it left there. Sticks given something
+ * else to move meanwhile: that is a layer of its own */
+static void lay(const Hand *h, int at)
+{
+    int s, i, k = play.layers - 1;
+    if (!same(h, &layer[k].how)) {
+        if (!layer[k].touched)
+            play.layers--;
+        if (!new_layer()) {
+            play.motion = M_LOOP;
+            return;
+        }
+        k = play.layers - 1;
     }
+    for (s = 0; s < 2; s++)
+        for (i = 0; i < 2; i++) {
+            layer[k].touched |= h->v[s][i] != 0.0f;
+            layer[k].at[at][s][i] = clampf(layer[k].at[at][s][i] + h->v[s][i], -1.0f, 1.0f);
+        }
+}
+static void motion_stop(void)
+{
+    play.motion = M_IDLE;
+    play.layers = play.loop_n = play.loop_at = 0;
+}
+static void motion_loop(void)
+{
+    if (play.layers > 1 && !layer[play.layers - 1].touched)
+        play.layers--;
+    play.motion = M_LOOP;
+}
+
+void play_motion(int down)
+{
+    if (!down) {
+        motion_down = 0;
+        return;
+    }
+    motion_down = play.motion != M_IDLE;
+    if (play.motion == M_IDLE) {
+        motion_stop();
+        new_layer();
+        play.motion = M_REC;
+    } else if (play.motion == M_REC && play.loop_n <= 5) {
+        motion_stop();
+    } else if (play.motion == M_LOOP) {
+        if (new_layer())
+            play.motion = M_OVER;
+    } else {
+        motion_loop();
+    }
+}
+int play_motion_undo(void)
+{
+    if (play.motion != M_LOOP && play.motion != M_OVER)
+        return 0;
+    play.motion = M_LOOP;
+    if (--play.layers == 0)
+        motion_stop();
+    return 1;
 }
 
 void play_tick(void)
@@ -192,20 +250,27 @@ void play_tick(void)
     memset(want, 0, sizeof want);
     memset(mstick, 0, sizeof mstick);
     now_hand(&h);
+    if (motion_down && ++motion_down > 700 / TICK_MS) {
+        motion_down = 0;
+        motion_stop();
+    }
     if (play.motion == M_REC) {
-        if (play.loop_n < LOOP_MAX)
-            memcpy(loop[play.loop_n++], h.v, sizeof h.v);
-        else
-            play_motion();
+        lay(&h, play.loop_n);
+        if (++play.loop_n == LOOP_MAX)
+            motion_loop();
     }
     hand(&h);
     memcpy(play.out, h.v, sizeof h.v);
     if (play.held)
         hand(&base);
-    if (play.motion == M_LOOP) {
-        memcpy(looped.v, loop[play.loop_at], sizeof looped.v);
+    if (play.motion == M_LOOP || play.motion == M_OVER) {
+        for (i = 0; i < play.layers; i++) {
+            memcpy(layer[i].how.v, layer[i].at[play.loop_at], sizeof layer[i].how.v);
+            hand(&layer[i].how);
+        }
+        if (play.motion == M_OVER)
+            lay(&h, play.loop_at);
         play.loop_at = (play.loop_at + 1) % play.loop_n;
-        hand(&looped);
     }
     if (xy_on) {                  /* the X/Y pad: the left stick's settings, on every unit */
         everywhere(pair[play.pair[0]].x, xy[0] * RANGE[play.range] * 2.0f);
@@ -305,17 +370,36 @@ static void give(unsigned units, int note, int vel)
         sound(bu, bv, note, vel);
 }
 
+/* played as a drone: a key's note stays */
+static int stays(int u) { return units_get(u, 0, CC_KEYS) < 64; }
+/* the units the keys are for: those played as synths, so that the others drone on underneath; if none is, all */
+static unsigned keyed(void)
+{
+    unsigned all = 0, synth = 0;
+    int u;
+    for (u = 0; u < NU; u++) {
+        all |= (unsigned)units_here(u) << u;
+        synth |= (unsigned)(units_here(u) && !stays(u)) << u;
+    }
+    if (play.keys == KEYS_ONE && units_here(play.chosen))
+        return 1u << play.chosen;
+    all = synth ? synth : all;
+    return play.keys == KEYS_ONE ? all & (0u - all) : all;
+}
+
 static void key_down(int note, int vel)
 {
+    const unsigned to = keyed();
     int u, v, n = 0, here[NU], was = 0;
     for (u = 0; u < NU; u++) {
-        if (units_here(u))
-            here[n++] = u;
+        if (!(to >> u & 1))
+            continue;
+        here[n++] = u;
         for (v = 0; v < NVOICE; v++)
             if (voice[u][v].key == note && units_get(u, 0, CC_ON + v) >= 64) {
                 /* again: let go; struck again if keys are held, or its sound has died away by itself */
                 int sus = units_get(u, 0, CC_SUSTAIN);
-                if (play.latch && (sus < 0 || sus > 2))
+                if (stays(u) && (sus < 0 || sus > 2))
                     quiet(u, v);
                 else
                     sound(u, v, note, vel);
@@ -334,20 +418,15 @@ static void key_down(int note, int vel)
         give(1u << here[z < 0 ? 0 : z >= n ? n - 1 : z], note, vel);
         break;
     }
-    case KEYS_ONE:
-        give(1u << (units_here(play.chosen) ? play.chosen : here[0]), note, vel);
-        break;
     default:
-        give(15u, note, vel);
+        give(to, note, vel);
     }
 }
 static void key_up(int note)
 {
     int u, v;
-    if (play.latch)
-        return;
     for (u = 0; u < NU; u++)
-        for (v = 0; v < NVOICE; v++)
+        for (v = 0; v < NVOICE && !stays(u); v++)
             if (voice[u][v].key == note) {
                 if (pedal)
                     voice[u][v].waits = 1;
@@ -410,7 +489,7 @@ static void pressed(int b)
     else if (b == B_HOLD)
         play_hold();
     else if (b == B_MOTION)
-        play_motion();
+        play_motion(1);
     else if (play_chord)
         play_chord();
 }
@@ -421,8 +500,11 @@ void play_midi(uint8_t st, uint8_t d1, uint8_t d2)
     int b, type = st & 0xF0, ch = st & 15;
     if (type == 0x80 || (type == 0x90 && d2 == 0)) {
         for (b = B_PAD1; b < NBIND; b++)
-            if (play.bind[b].st == (0x90 | ch) && play.bind[b].num == d1)
+            if (play.bind[b].st == (0x90 | ch) && play.bind[b].num == d1) {
+                if (b == B_MOTION)
+                    play_motion(0);
                 return;
+            }
         key_up(d1);
         return;
     }
@@ -473,8 +555,7 @@ void play_midi(uint8_t st, uint8_t d1, uint8_t d2)
 void play_save(FILE *f)
 {
     int m, t, b;
-    fprintf(f, "sticks %d %d %d %d %d\nkeys %d %d\n", play.layout, play.pair[0], play.pair[1], play.range, play.glide, play.keys,
-            play.latch);
+    fprintf(f, "sticks %d %d %d %d %d\nkeys %d\n", play.layout, play.pair[0], play.pair[1], play.range, play.glide, play.keys);
     for (m = 0; m < NMACRO; m++)
         for (t = 0; t < NTARGET; t++) {
             const Target *q = &play.macro[m].to[t];
@@ -490,8 +571,8 @@ void play_load(const char *key, const char *rest)
 #define IN(i, hi) (a[i] >= 0 && a[i] < (hi))
     if (!strcmp(key, "sticks") && n == 5 && IN(0, NLAYOUT) && IN(1, NPAIR) && IN(2, NPAIR) && IN(3, 3) && IN(4, 3)) {
         play.layout = a[0]; play.pair[0] = a[1]; play.pair[1] = a[2]; play.range = a[3]; play.glide = a[4];
-    } else if (!strcmp(key, "keys") && n == 2 && IN(0, NKEYS)) {
-        play.keys = a[0]; play.latch = a[1] != 0;
+    } else if (!strcmp(key, "keys") && n >= 1 && IN(0, NKEYS)) {
+        play.keys = a[0];
     } else if (!strcmp(key, "macro") && n == 6 && IN(0, NMACRO) && IN(1, NTARGET) && (a[2] == 0 || cc_leans(0, a[2])) &&
                IN(3, NU + 1) && IN(4, BANKS) && a[5] >= -100 && a[5] <= 100) {
         play.macro[a[0]].to[a[1]] = (Target){a[2], a[3], a[4], a[5]};
