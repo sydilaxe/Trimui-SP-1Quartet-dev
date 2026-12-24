@@ -5,7 +5,7 @@
  *   a complex oscillator   a plain waveform, phase-modulated by a sine at a simple ratio (FM, RATIO)
  *   a wavefolder           sin(k x + s): FOLD is k, SYMMETRY is s; at 0 it is out of the path
  *   a filter               four poles, 24 dB an octave, resonant up to singing by itself (CUTOFF, RESONANCE), after the
- *                          kind of low-pass in the Curtis CEM3372; a model of its behaviour, not of its circuit
+ *                          low-pass of the Curtis CEM3372, from its datasheet's diagram and figures: docs/filter.md
  *   a gate                 loudness and cutoff opening and closing together, slowly, as a low-pass gate does
  *   a slope                a slow rise and fall of its own on the gate, the filter and the folder (SLOPES, PACE)
  * and over them PINGS, a sine struck through a gate now and then at random, on the notes held.

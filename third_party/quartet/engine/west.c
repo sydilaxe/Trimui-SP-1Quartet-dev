@@ -130,7 +130,7 @@ typedef struct {
     float fb, m1, m2, cross, drive;      /* the modulator's feedback and last two; CROSS; DRIVE */
     float env, gate;                     /* the swell, and the gate with everything on it */
     float idx, k, s, wet, al, ar;   /* where the last block's ramps ended */
-    float G, res, inv, z[4];             /* the filter: its coefficients, its four poles */
+    float G, G4, res, q, z[4];             /* the filter: its coefficients, its four poles */
     float ratio;                            /* its FM ratio, gliding */
 } voice_t;
 static voice_t vo[NV];
@@ -205,12 +205,16 @@ static float oct(int n)
 }
 static float ratio(int n) { return RATIO[(int)clampf(c_set[W_VOICE + 4 * n + V_RATIO] * 8.0f, 0.0f, 7.0f)]; }
 
-/* the filter's overload, as its transconductors' is: soft, and what holds the singing steady */
-INL float soft(float x)
+/* the filter, after the CEM3372's block diagram and figures (docs/filter.md). Its overloads are differential pairs', tanh:
+ * the mixer's, at the way in, */
+INL float pair(float x)
 {
-    x = clampf(x, -1.5f, 1.5f);
-    return x - 0.148148148f * x * x * x;
+    const float q = x * x;               /* (tanh within 0.01 to 2.2; the waveforms and DRIVE stay inside that) */
+    return x * (1.0f + q * (-0.284298f + q * (0.057817f + q * -0.0047515f)));
 }
+/* and the resonance amplifier's. How much of its input that has, to the mixer's: 23 (its 22k into 1k) over 35 (the
+ * mixer's gain) */
+#define RES_SIZE (23.0f / 35.0f)
 
 /* what voice n has of a timbre setting: the unit's, and its own distance from it */
 static const uint8_t OF[WEST_NOWN] = {W_FOLD, W_FM, W_CUTOFF, W_RESONANCE, W_SYMMETRY, W_MORPH, W_FEEDBACK, W_CROSS, W_DRIVE,
@@ -293,20 +297,29 @@ INL void tone(voice_t *v, osc_t *o, const float *prev, const int first, const in
     o->m2 = m2;
 }
 
-/* four trapezoidal poles and the feedback round them, solved at once; the overload; out by the gate and the place */
-static void poles(voice_t *v, float dG, float dres, float dinv, float ddrive, float dal, float dar, float *l, float *r)
+/* four trapezoidal poles; the resonance amplifier takes the difference between what goes in and what comes out, so the
+ * passband stays as loud as resonance rises; the loop solved at once, with the amplifier's bend as it was a sample ago
+ * (tanh u / u as (15 + uu) / (15 + 6uu)); out by the gate and the place */
+static void poles(voice_t *v, float dG, float dres, float ddrive, float dal, float dar, float *l, float *r)
 {
-    float vG = v->G, vres = v->res, vinv = v->inv, vd = v->drive, gl = v->al, gr = v->ar;
+    float vG = v->G, vres = v->res, vd = v->drive, gl = v->al, gr = v->ar, q = v->q;
+    float a = v->G4, da = v->G + dG * (float)N;
     float z1 = v->z[0], z2 = v->z[1], z3 = v->z[2], z4 = v->z[3];
     uint32_t i;
+    da *= da;
+    da = (da * da - a) * (1.0f / (float)N);
     for (i = 0; i < N; i++) {
-        float x = buf[i], h, y, t;
+        float x = pair(buf[i] * vd), h, t, n, d;
         vG += dG;
         vres += dres;
-        vinv += dinv;
         h = 1.0f - vG;
-        y = h * (((vG * z1 + z2) * vG + z3) * vG + z4);
-        x = soft((x * vd - vres * y) * vinv);
+        a += da;
+        n = vres * (15.0f + q);
+        d = 15.0f + 6.0f * q;
+        t = (x - a * x - h * (((vG * z1 + z2) * vG + z3) * vG + z4)) / (d + a * n);
+        x += n * t;
+        q = d * t * (1.0f / RES_SIZE);
+        q = q * q;
         vd += ddrive;
         t = vG * (x - z1);
         x = t + z1;
@@ -330,6 +343,8 @@ static void poles(voice_t *v, float dG, float dres, float dinv, float ddrive, fl
     v->z[1] = z2;
     v->z[2] = z3;
     v->z[3] = z4;
+    v->G4 = a;
+    v->q = q;
 }
 
 static void voice(int n, uint32_t on, int wave, float *l, float *r)
@@ -341,8 +356,8 @@ static void voice(int n, uint32_t on, int wave, float *l, float *r)
     voice_t *v = &vo[n];
     const float step = 1.0f / (float)N;
     const float *own = &P[W_VOICE + 4 * n];
-    float want = c_hz[n] * oct(n), f, c, sl, k, s, wet, idx, amp, pan, al, ar, G, res, inv, g, want_r = ratio(n);
-    float didx, dk, ds, dwet, dal, dar, dG, dres, dinv, dxf, mix, dmix, fb, dfb, cross, dcross, drive, ddrive, loud, slow;
+    float want = c_hz[n] * oct(n), f, c, sl, k, s, wet, idx, amp, pan, al, ar, G, res, g, want_r = ratio(n);
+    float didx, dk, ds, dwet, dal, dar, dG, dres, dxf, mix, dmix, fb, dfb, cross, dcross, drive, ddrive, loud, slow;
     int want_w[2];
     const float *prev = sent[(n + NV - 1) % NV];
     float *mine = sent[n];
@@ -402,7 +417,6 @@ static void voice(int n, uint32_t on, int wave, float *l, float *r)
     res = 4.4f * RESONANCE * (2.0f - RESONANCE) * (0.6f + 0.4f * RESONANCE);
     /* (no whistling where only tweeters and the mixer's feedback would hear it) */
     res *= 1.0f - 0.8f * clampf((CUTOFF - 0.8f) * 5.0f, 0.0f, 1.0f);
-    inv = 1.0f / (1.0f + res * G * G * G * G);
 
     /* the timbre: the slope works the folder too */
     k = clampf(FOLD * (1.0f - 0.6f * P[W_SLOPES] * (1.0f - sl)) + 0.7f * FOLDMOVE * sl, 0.0f, 1.0f);
@@ -410,8 +424,8 @@ static void voice(int n, uint32_t on, int wave, float *l, float *r)
     k = (1.0f + 6.5f * k) * (1.0f / (2.0f * PI));            /* in turns: 1 .. 7.5 radians, two folds and more */
     s = SYMMETRY * 0.25f;
     idx = FM * FM * 3.0f * (1.0f - 0.5f * P[W_SLOPES] * (1.0f - sl)) * 683565275.576f;   /* 2^32 / 2 pi */
-    drive = 0.25f * (1.0f + 7.0f * DRIVE * DRIVE);
-    amp = 0.92f * loud * own[V_LEVEL] * own[V_LEVEL] * (1.0f + 0.2f * res);   /* (resonance thins the lows: some back) */
+    drive = 0.25f * (1.0f + 6.5f * DRIVE * DRIVE);        /* the chip's mixer at 25 mV p.p. to 190 */
+    amp = 0.92f * loud * own[V_LEVEL] * own[V_LEVEL];
     amp *= 1.0f / (1.0f + 1.6f * DRIVE * DRIVE);
     fb = FEEDBACK * FEEDBACK * 0.55f * 683565275.576f;       /* to 1.1 radians, on the last two's sum */
     cross = CROSS * CROSS * 12.0f * 683565275.576f;          /* (what is sent is a quarter size) */
@@ -444,7 +458,6 @@ static void voice(int n, uint32_t on, int wave, float *l, float *r)
     dar = (ar - v->ar) * step;
     dG = (G - v->G) * step;
     dres = (res - v->res) * step;
-    dinv = (inv - v->inv) * step;
     dmix = (mix - v->mix) * step;
     dfb = (fb - v->fb) * step;
     dcross = (cross - v->cross) * step;
@@ -482,7 +495,7 @@ static void voice(int n, uint32_t on, int wave, float *l, float *r)
                 vw += dwet;
             }
         }
-        poles(v, dG, dres, dinv, ddrive, dal, dar, l, r);
+        poles(v, dG, dres, ddrive, dal, dar, l, r);
         /* what bends the next voice, if it wants it: this one as it left the filter, as loud as its gate */
         {
             int m = (n + 1) % NV;
@@ -501,7 +514,6 @@ static void voice(int n, uint32_t on, int wave, float *l, float *r)
     v->ar = ar;
     v->G = G;
     v->res = res;
-    v->inv = inv;
     v->mix = mix;
     v->fb = fb;
     v->cross = cross;
