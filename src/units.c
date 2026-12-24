@@ -225,6 +225,15 @@ void units_rx(int k, const uint8_t *b, int n)
     }
 }
 
+int units_ready(int u) { return units_here(u) && now_ms > unit[u].settled; }
+static int keyboards, keyboard_gone;
+int units_keyboard_gone(void)
+{
+    int was = keyboard_gone;
+    keyboard_gone = 0;
+    return was;
+}
+
 static void ask_all(void)
 {
     int k, u;
@@ -258,6 +267,10 @@ void units_tick(uint32_t now)
     }
     nport = n;
     last_tick = now_ms;
+    for (n = k = 0; k < nport; k++)
+        n += strncmp(port[k].name, "Quartet", 7) != 0;
+    keyboard_gone |= n < keyboards;
+    keyboards = n;
     if (changed)
         ask_all();
     for (k = 0; k < nport; k++)

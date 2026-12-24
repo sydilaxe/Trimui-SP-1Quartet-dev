@@ -43,6 +43,8 @@ void units_rx(int port, const uint8_t *b, int n);    /* bytes as they came */
 void units_tick(uint32_t now);                       /* ports come and gone, who is there, staying in touch */
 int units_here(int u);
 int units_count(void);
+int units_ready(int u);                              /* and all it has has been heard */
+int units_keyboard_gone(void);                       /* has one been unplugged? (once) */
 int units_spare(void);                               /* SP-1s beyond the four: left alone */
 int units_get(int u, int bank, int cc);              /* 0..127, or -1 */
 int units_newer(int cc);                             /* a number that older firmware doesn't have */

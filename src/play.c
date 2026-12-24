@@ -35,7 +35,7 @@ static int xy_on;
 static float want[NU][BANKS][CELLS], is[NU][BANKS][CELLS];
 static float mstick[NMACRO];
 
-typedef struct { int note, key, waits; uint32_t age; } Voice;   /* key: what sounds it, -1 nothing of ours; waits: let go,
+typedef struct { int note, key, waits, owed; uint32_t age; } Voice;   /* key: what sounds it, -1 nothing of ours; waits: let go,
                                                            * but for the pedal */
 static Voice voice[NU][NVOICE];
 static uint8_t were[NU];                                  /* the voices START brings back */
@@ -242,11 +242,28 @@ int play_motion_undo(void)
     return 1;
 }
 
+static int stays(int u);
+static void quiet(int u, int v);
+static void owing(void)
+{
+    int u, v;
+    if (units_keyboard_gone())
+        play_let_go();
+    for (u = 0; u < NU; u++)
+        for (v = 0; v < NVOICE && units_ready(u); v++)
+            if (voice[u][v].owed) {
+                voice[u][v].owed = 0;
+                if (!stays(u) && voice[u][v].key >= 0)
+                    quiet(u, v);
+            }
+}
+
 void play_tick(void)
 {
     const float c = 1.0f - expf(-0.001f * TICK_MS / GLIDE[play.glide]);
     Hand h;
     int u, b, i, m, t;
+    owing();
     memset(want, 0, sizeof want);
     memset(mstick, 0, sizeof mstick);
     now_hand(&h);
@@ -332,13 +349,20 @@ void play_onoff(int only)
 
 static void sound(int u, int v, int note, int vel)
 {
-    voice[u][v].waits = 0;
+    voice[u][v].waits = voice[u][v].owed = 0;
     voice[u][v].note = voice[u][v].key = note;
     voice[u][v].age = ++clock_;
     units_note(u, v, note, vel);
 }
+/* (owed: let go while its SP-1 was being asked who it is, as all are when anything is plugged or unplugged. It is told
+ * when it is back) */
 static void quiet(int u, int v)
 {
+    if (!units_ready(u)) {
+        voice[u][v].owed = 1;
+        return;
+    }
+    voice[u][v].owed = 0;
     voice[u][v].waits = 0;
     units_note(u, v, voice[u][v].note, 0);
     voice[u][v].key = -1;
@@ -426,7 +450,7 @@ static void key_up(int note)
 {
     int u, v;
     for (u = 0; u < NU; u++)
-        for (v = 0; v < NVOICE && !stays(u); v++)
+        for (v = 0; v < NVOICE && !(units_ready(u) && stays(u)); v++)
             if (voice[u][v].key == note) {
                 if (pedal)
                     voice[u][v].waits = 1;
@@ -454,6 +478,15 @@ void play_swap(int a, int b)
         voice[a][v] = voice[b][v];
         voice[b][v] = t;
     }
+}
+void play_let_go(void)
+{
+    int u, v;
+    pedal = 0;
+    for (u = 0; u < NU; u++)
+        for (v = 0; v < NVOICE && !(units_ready(u) && stays(u)); v++)
+            if (voice[u][v].key >= 0)
+                quiet(u, v);
 }
 void play_keys_off(void)
 {

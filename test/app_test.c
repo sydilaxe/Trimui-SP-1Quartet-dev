@@ -293,6 +293,13 @@ int main(int c, char **a)
       check(app.view == V_UPDATE && i > 60, "offered when it is quiet"); app_key(K_A_, 1, t); app_key(K_A_, 0, t); check(!app.ask, "an A meant for the page before: not taken"); run(1000); shot("16-update"); press(K_A_); check(app.ask == ASK_INSTALL, "A: get it"); app.ask = 0;
       app.news = NEW_COMING; app.news_at = 60; press(K_B_); check(app.view == V_UPDATE, "it is let finish"); shot("17-getting"); app.news = NEW_FAILED; strcpy(app.why, "update check: cannot reach api.github.com, name or service not known, and so on and so on"); shot("18-failed"); press(K_B_); check(app.view == V_MAIN, "B: later");
       app.news = NEW_CURRENT; press(K_MENU_); app.menu = 5; press(K_A_); check(app.view == V_UPDATE && app.ask == ASK_CHECK, "from the menu: looks"); app.ask = app.news = app.menu = 0; press(K_MENU_); }
+    /* a held note, and things unplugged */
+    { int np = nplug, was[8], kb = -1; memcpy(was, plug, sizeof was); play.keys = KEYS_SPREAD; for (k = 0; k < np; k++) if (plug[k] < 0) kb = k;
+      for (k = 0; k < 4; k++) param_play(k, PLAY_ORGAN); play_keys_off(); run(300); key(0x90, 60, 90); key(0x90, 64, 90); check(on_count() == 2, "two held");
+      for (k = kb; k + 1 < np; k++) plug[k] = plug[k + 1]; nplug--; run(4000); check(on_count() == 0, "the keyboard unplugged: they let go"); memcpy(plug, was, sizeof was); nplug = np; run(4000);
+      key(0x90, 60, 90); check(on_count() == 1, "and back"); plug[nplug++] = -1; run(20); key(0x80, 60, 0); run(4000); check(on_count() == 0, "let go just as something is plugged in"); nplug = np; run(4000);
+      key(0x90, 60, 90); play_let_go(); check(on_count() == 0, "quitting lets go"); key(0x80, 60, 0);
+      for (k = 0; k < 4; k++) param_play(k, PLAY_DRONE); run(100); key(0x90, 60, 90); n = on_count(); play_let_go(); check(on_count() == n && n == 1, "a drone stays"); play_keys_off(); run(200); }
     /* a loop, layers over it on other settings */
     { int was[3] = {play.pair[0], play.pair[1], play.layout}, p2; float cl, ch, x; play.layout = L_ALL; play.pair[0] = 0; play.pair[1] = 1; app_key(K_F2_, 1, t); run(900); if (play.motion) press(K_F2_); if (play.motion == M_OVER) press(K_F2_); if (play.motion) { app_key(K_F2_, 1, t); run(900); } app_key(K_F2_, 0, t); check(play.motion == M_IDLE && !play.layers, "F2 held: stopped");
 #define SPAN(ms) for (cl = 9, ch = -9, i = 0; i < (ms) / 20; i++) { run(20); x = s[0].lean(CUTOFF); cl = fminf(cl, x); ch = fmaxf(ch, x); }

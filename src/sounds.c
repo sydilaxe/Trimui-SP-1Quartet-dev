@@ -215,7 +215,7 @@ int sounds_store(int i, int sel)
     for (u = 0; u < NU; u++)
         if ((!sel || sel == u + 1) && units_here(u))
             for (j = 0, parts++; j < n; j++)
-                if ((units_get(u, k[j].bank, k[j].cc) < 0 && !units_newer(k[j].cc)) || sounds_busy(u))
+                if ((units_get(u, k[j].bank, k[j].cc) < 0 && !units_newer(k[j].cc)) || sounds_busy(u) || !units_ready(u))
                     return -1;    /* (not all of it heard yet) */
     if (!parts || (i < 0 && nsound == MAXSOUND) || i >= nsound)
         return -1;
@@ -301,7 +301,7 @@ void sounds_tick(void)
         int left = 24;            /* (a unit takes 128 in 10 ms; a hub shares) */
         if (!units_here(u))       /* (gone in the middle: it comes back as it is) */
             wait_[u].n = wait_[u].at = 0;
-        while (left && wait_[u].at < wait_[u].n) {
+        while (left && units_ready(u) && wait_[u].at < wait_[u].n) {
             Set s = wait_[u].s[wait_[u].at++];
             if (units_get(u, s.bank, s.cc) == s.val)
                 continue;

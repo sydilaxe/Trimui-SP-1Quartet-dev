@@ -281,6 +281,7 @@ int main(void)
             overrun = 0;
         }
     }
+    play_let_go();                /* (or the SP-1s would hold on to them) */
     app_save();
     midi_stop();
     SDL_Quit();

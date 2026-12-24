@@ -5,6 +5,6 @@
 #include "appupdate.h"
 
 #ifndef QUARTET_VERSION
-#define QUARTET_VERSION "0.1.0"
+#define QUARTET_VERSION "0.1.1"
 #endif
 extern const UpdateApp quartet_release;

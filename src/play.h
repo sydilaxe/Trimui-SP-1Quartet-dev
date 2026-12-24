@@ -57,6 +57,7 @@ int play_motion_undo(void);                                /* the last layer off
 void play_midi(uint8_t st, uint8_t d1, uint8_t d2);        /* from a keyboard */
 void play_onoff(int u);                                    /* every voice off, or back on; -1: all units */
 void play_keys_off(void);
+void play_let_go(void);                                    /* the notes that only sound while held (the keyboard has gone) */
 void play_swap(int a, int b);                              /* two units changed places */
 void play_save(FILE *f);
 void play_load(const char *key, const char *rest);
