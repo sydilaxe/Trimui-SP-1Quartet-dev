@@ -73,6 +73,15 @@ jobs:
           fi
       - name: Every page and button, with one to four SP-1s
         run: make test
+      - name: The PDF manual, with this version's own pages
+        run: |
+          pip install markdown-it-py==3.0.0 pillow
+          make manual
+          test "$(head -c 5 build/Quartet-Manual.pdf)" = "%PDF-"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Quartet-manual
+          path: build/Quartet-Manual.pdf
       - name: Self-update against a local fake GitHub
         run: make update-test
 
@@ -88,12 +97,15 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: Quartet-mustardos
+      - uses: actions/download-artifact@v4
+        with:
+          name: Quartet-manual
       - name: Create the GitHub release, or add the files to it
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c Quartet-mustardos.muxapp.sha256
-          files="Quartet-mustardos.muxapp Quartet-mustardos.muxapp.sha256"
+          files="Quartet-mustardos.muxapp Quartet-mustardos.muxapp.sha256 Quartet-Manual.pdf"
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" $files --repo "$GITHUB_REPOSITORY" --clobber
           else

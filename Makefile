@@ -2,6 +2,7 @@
 #   make            cross-compile with zig -> build/trimui/quartet
 #   make package    build/Quartet-mustardos.muxapp
 #   make test       the app against SP-1s running the firmware's own code; pictures of its pages in build/shots
+#   make manual     build/Quartet-Manual.pdf from README.md, with those pictures
 #   make desktop    a build for this computer (needs SDL2 dev files); QUARTET_WINDOWED=1 to run it in a window
 # zig: ZIG=/path/to/zig, or `pip install ziglang==0.14.1` (used as `python3 -m ziglang`)
 ZIG     ?= $(shell command -v zig 2>/dev/null || echo python3 -m ziglang)
@@ -67,9 +68,11 @@ build/quartet_update: $(UPDATER) $(HDR) build/host/libmbedtls.a
 	$(CC) $(CFLAGS) $(MBED_INC) -o $@ $(UPDATER) build/host/libmbedtls.a -lpthread
 update-test: build/quartet_update
 	sh test/update_test.sh
+manual: test
+	python3 tools/manual.py --shots build/shots --out build/Quartet-Manual.pdf
 version:
 	@echo $(VERSION)
 
 clean:
 	rm -rf build
-.PHONY: all desktop package test update-test version clean
+.PHONY: all desktop package test manual update-test version clean
