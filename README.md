@@ -11,6 +11,8 @@ The SP-1s need none of it: they make all the sound, each out of its own jack, an
 
 ![The front page](docs/front.png)
 
+This guide is also a PDF, `Quartet-Manual.pdf`, beside each [release](https://github.com/sydilaxe/Trimui-SP-1Quartet-dev/releases/latest).
+
 ## Getting it going
 
 1. Put the Quartet firmware on each SP-1.
@@ -150,6 +152,7 @@ it. The package's name and its `Quartet/` folder must stay as they are.
 
 ## Building
 
-`make` (needs zig: `pip install ziglang==0.14.1`), `make package`, `make test`, `make update-test`.
+`make` (needs zig: `pip install ziglang==0.14.1`), `make package`, `make test`, `make update-test`, `make manual` (the PDF; needs
+`pip install markdown-it-py pillow` and Chrome or Chromium).
 GPL-3.0-or-later. `lib/brickio` is from [Brickio](https://github.com/sydilaxe/Brickio-dev); `third_party/quartet` is the
 firmware's code (MIT), used by the tests.
