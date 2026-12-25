@@ -122,6 +122,7 @@ int main(int c, char **a)
 
     /* ---- none, one, four, five */
     start(); check(nsound == 16, "it comes with sixteen sounds"); while (nsound) sounds_delete(0);
+    ui_loading(1); shot("0-loading"); ui_loading(0);
     run(200); shot("0-none"); check(units_count() == 0, "no SP-1: nothing, no harm");
     presses(K_A_, 2); press(K_X_); press(K_START_);
     plug[0] = 0; nplug = 1; run(1500);

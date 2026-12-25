@@ -9,4 +9,5 @@ typedef struct { int x, y, w, h; } UiRect;
 /* ARGB, opaque; stride in pixels. px still holds what it was last given: only what changed since is drawn, and how many
  * rectangles that was is returned, with them in out (unless NULL) */
 int ui_draw(uint32_t *px, int stride, UiRect *out);
+void ui_loading(int on);                      /* on: the loading screen in place of the page */
 void ui_all(void);                            /* the next one draws everything */

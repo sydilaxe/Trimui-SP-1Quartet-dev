@@ -225,6 +225,9 @@ int main(void)
         return 1;
     }
     make_screen(1);
+    ui_loading(1);
+    present();
+    ui_loading(0);
     bi_init("QUARTET");
     bi_open_joysticks();
     units_init(&io);
