@@ -60,7 +60,7 @@ static void cc_out(int u, int ch, int cc, int v)
     io.send(unit[u].port, m, 3);
 }
 
-int units_newer(int cc) { return cc == CC_FILTER || (cc >= CC_SUSTAIN && cc <= CC_KEYS); }
+int units_newer(int cc) { return cc == CC_FILTER || cc == CC_GLIDE || cc == CC_DETUNE || (cc >= CC_SUSTAIN && cc <= CC_VOICES); }
 void units_set(int u, int bank, int cc, int v)
 {
     if (!units_here(u) || v < 0 || v > 127 || unit[u].val[bank][cc] == v || (units_newer(cc) && unit[u].val[bank][cc] < 0))
@@ -106,6 +106,24 @@ void units_note(int u, int v, int note, int vel)
         unit[u].val[v + 1][CC_NOTE] = (int16_t)note;
     unit[u].val[0][CC_ON + v] = vel ? 127 : 0;
     unit[u].asked = now_ms;
+    io.send(unit[u].port, m, 3);
+}
+
+void units_key(int u, int note, int vel)
+{
+    uint8_t m[3] = {vel ? 0x90 : 0x80, (uint8_t)note, (uint8_t)vel};
+    if (!units_here(u))
+        return;
+    unit[u].asked = now_ms;
+    io.send(unit[u].port, m, 3);
+}
+void units_bend(int u, int by)
+{
+    const int x = by + 8192;
+    uint8_t m[3] = {0xE0, (uint8_t)(x & 127), (uint8_t)(x >> 7)};
+    if (!units_here(u) || unit[u].bend == by)
+        return;
+    unit[u].bend = by;
     io.send(unit[u].port, m, 3);
 }
 
@@ -161,6 +179,7 @@ static void i_am(int k, uint32_t id, int version)
     unit[at].version = version;
     memset(unit[at].val, 0xFF, sizeof unit[at].val);
     memset(unit[at].lean, 0, sizeof unit[at].lean);   /* (HELLO stood them up) */
+    unit[at].bend = 0;
     memset(unit[at].meter, 0, sizeof unit[at].meter);
     unit[at].settled = now_ms + 1000;
     unit[at].touched = 0;

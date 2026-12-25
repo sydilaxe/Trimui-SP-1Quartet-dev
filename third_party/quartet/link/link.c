@@ -8,8 +8,9 @@
 #define CC_VOLUME 7
 #define CC_DEEP 12                       /* 12..18: MORPH, FEEDBACK, CROSS, DRIVE, FINE, FOLDMOVE, GATE */
 #define CC_PAGES 20                      /* 20..31: pages 1 to 3, fader by fader */
-/* page 5 and its two: ATTACK, DECAY, SUSTAIN, RELEASE where MIDI has them, near enough; VELOCITY, KEYS */
-static const uint8_t PLAY_CC[W_NSET - W_ATTACK] = {73, 75, 70, 72, 76, 77};
+/* page 5 and what goes with it: ATTACK, DECAY, SUSTAIN, RELEASE where MIDI has them, near enough; VELOCITY, KEYS; GLIDE and
+ * DETUNE where it has those, VOICES */
+static const uint8_t PLAY_CC[W_NSET - W_ATTACK] = {73, 75, 70, 72, 76, 77, 5, 78, 94};
 #define CC_PEDAL 64                      /* to the unit only */
 #define CC_VOICE_ON 80                   /* 80..83 */
 #define CC_FILTER 84
@@ -188,6 +189,7 @@ static void upright(void)
 {
     int s;
     memset(coarse, 64, sizeof coarse);
+    west_bend(0.0f);
     for (s = 0; s < W_NSET; s++)
         west_lean(s, 0.0f);
 }
@@ -290,6 +292,10 @@ void link_packet(const uint8_t p[4])
     case 0x08: case 0x09:
         if ((p[1] & 0xE0u) == 0x80u && p[2] < 128u && p[3] < 128u)
             key(p[1] & 0x0F, p[2], p[1] & 0x10u ? p[3] : 0);
+        return;
+    case 0x0E:                           /* the pitch wheel, on the keys' channels */
+        if ((p[1] & 0xF0u) == 0xE0u && (p[1] & 0x0Fu) < LEAN_VOICE_CH && p[2] < 128u && p[3] < 128u)
+            west_bend((float)(p[2] + 128 * p[3] - 8192) * (1.0f / 8192.0f));
         return;
     case 0x0B:
         if ((p[1] & 0xF0u) != 0xB0u || (p[1] & 0x0Fu) == METER_CH || p[2] > 127u || p[3] > 127u)

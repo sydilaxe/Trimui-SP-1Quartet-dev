@@ -39,8 +39,12 @@ typedef struct { int note, key, waits, owed; uint32_t age; } Voice;   /* key: wh
                                                            * but for the pedal */
 static Voice voice[NU][NVOICE];
 static uint8_t were[NU];                                  /* the voices START brings back */
-static int pedal;
+static int pedal, wheel;
 static uint32_t clock_;
+/* an SP-1 that is MONO or UNISON shares its keys out itself, as one voice: the ones it has been told are down */
+enum { UP, DOWN, WAITS, OWED };
+typedef struct { uint8_t key[128]; int last; uint32_t age; } One;
+static One one[NU];
 
 static float clampf(float x, float lo, float hi) { return x < lo ? lo : x > hi ? hi : x; }
 
@@ -64,7 +68,8 @@ void play_init(void)
     play.pair[1] = 1;
     play.range = play.glide = 1;
     play.learn = -1;
-    pedal = 0;
+    pedal = wheel = 0;
+    memset(one, 0, sizeof one);
     for (u = 0; u < NU; u++)
         for (v = 0; v < NVOICE; v++)
             voice[u][v] = (Voice){.key = -1};
@@ -244,18 +249,26 @@ int play_motion_undo(void)
 
 static int stays(int u);
 static void quiet(int u, int v);
+static void one_all(int u, int what);
+static unsigned keyed(void);
 static void owing(void)
 {
     int u, v;
-    if (units_keyboard_gone())
+    if (units_keyboard_gone()) {
         play_let_go();
-    for (u = 0; u < NU; u++)
+        wheel = 0;
+    }
+    for (u = 0; u < NU; u++) {
+        if (units_ready(u))
+            one_all(u, OWED);
+        units_bend(u, keyed() >> u & 1 ? wheel : 0);      /* (what drones on underneath stays in tune) */
         for (v = 0; v < NVOICE && units_ready(u); v++)
             if (voice[u][v].owed) {
                 voice[u][v].owed = 0;
                 if (!stays(u) && voice[u][v].key >= 0)
                     quiet(u, v);
             }
+    }
 }
 
 void play_tick(void)
@@ -368,6 +381,38 @@ static void quiet(int u, int v)
     voice[u][v].key = -1;
     voice[u][v].age = ++clock_;
 }
+/* played as a drone: a key's note stays */
+static int stays(int u) { return units_get(u, 0, CC_KEYS) < 64; }
+static int single(int u) { return units_get(u, 0, CC_VOICES) >= 43; }
+static int sounding(int u)
+{
+    int v, n = 0;
+    for (v = 0; v < NVOICE; v++)
+        n += units_get(u, 0, CC_ON + v) >= 64;
+    return n;
+}
+static void one_down(int u, int note, int vel)
+{
+    one[u].last = note;
+    one[u].age = ++clock_;
+    one[u].key[note] = stays(u) ? UP : DOWN;
+    units_key(u, note, vel);
+}
+static void one_up(int u, int note)
+{
+    one[u].key[note] = units_ready(u) ? UP : OWED;
+    one[u].age = ++clock_;
+    if (units_ready(u))
+        units_key(u, note, 0);
+}
+static void one_all(int u, int what)     /* let go every key that is */
+{
+    int k;
+    for (k = 0; k < 128; k++)
+        if (what < 0 ? one[u].key[k] != UP : one[u].key[k] == what)
+            one_up(u, k);
+}
+
 /* a voice for a note, among some units: one not sounding (on the unit with the most of them), else the one that has had
  * its note the longest */
 static void give(unsigned units, int note, int vel)
@@ -378,6 +423,13 @@ static void give(unsigned units, int note, int vel)
         int fr = 0;
         if (!(units >> u & 1) || !units_here(u))
             continue;
+        if (single(u)) {
+            int f = sounding(u) ? 0 : NVOICE;
+            if (bu < 0 || f > bfree || (f == bfree && one[u].age < age)) {
+                bu = u; bv = 0; bfree = f; age = one[u].age;
+            }
+            continue;
+        }
         for (v = 0; v < NVOICE; v++) {
             if (voice[u][v].key >= 0 && units_get(u, 0, CC_ON + v) < 64)
                 voice[u][v].key = -1;       /* (let go by hand, on the SP-1) */
@@ -390,12 +442,12 @@ static void give(unsigned units, int note, int vel)
             }
         }
     }
-    if (bu >= 0)
+    if (bu >= 0 && single(bu))
+        one_down(bu, note, vel);
+    else if (bu >= 0)
         sound(bu, bv, note, vel);
 }
 
-/* played as a drone: a key's note stays */
-static int stays(int u) { return units_get(u, 0, CC_KEYS) < 64; }
 /* the units the keys are for: those played as synths, so that the others drone on underneath; if none is, all */
 static unsigned keyed(void)
 {
@@ -419,6 +471,11 @@ static void key_down(int note, int vel)
         if (!(to >> u & 1))
             continue;
         here[n++] = u;
+        if (single(u)) {          /* (as a drone, the same key again lets it go: the SP-1 does that) */
+            if (stays(u) && sounding(u) && one[u].last == note)
+                one_down(u, note, vel), was = 1;
+            continue;
+        }
         for (v = 0; v < NVOICE; v++)
             if (voice[u][v].key == note && units_get(u, 0, CC_ON + v) >= 64) {
                 /* again: let go; struck again if keys are held, or its sound has died away by itself */
@@ -449,7 +506,13 @@ static void key_down(int note, int vel)
 static void key_up(int note)
 {
     int u, v;
-    for (u = 0; u < NU; u++)
+    for (u = 0; u < NU; u++) {
+        if (one[u].key[note] == DOWN) {
+            if (pedal)
+                one[u].key[note] = WAITS;
+            else
+                one_up(u, note);
+        }
         for (v = 0; v < NVOICE && !(units_ready(u) && stays(u)); v++)
             if (voice[u][v].key == note) {
                 if (pedal)
@@ -457,15 +520,18 @@ static void key_up(int note)
                 else
                     quiet(u, v);
             }
+    }
 }
 static void pedalled(int down)
 {
     int u, v;
     pedal = down;
-    for (u = 0; u < NU && !down; u++)
+    for (u = 0; u < NU && !down; u++) {
+        one_all(u, WAITS);
         for (v = 0; v < NVOICE; v++)
             if (voice[u][v].waits && voice[u][v].key >= 0)
                 quiet(u, v);
+    }
 }
 void play_swap(int a, int b)
 {
@@ -473,6 +539,9 @@ void play_swap(int a, int b)
     int v;
     were[a] = were[b];
     were[b] = w;
+    One o = one[a];
+    one[a] = one[b];
+    one[b] = o;
     for (v = 0; v < NVOICE; v++) {
         Voice t = voice[a][v];
         voice[a][v] = voice[b][v];
@@ -483,19 +552,25 @@ void play_let_go(void)
 {
     int u, v;
     pedal = 0;
-    for (u = 0; u < NU; u++)
+    for (u = 0; u < NU; u++) {
+        one_all(u, -1);
         for (v = 0; v < NVOICE && !(units_ready(u) && stays(u)); v++)
             if (voice[u][v].key >= 0)
                 quiet(u, v);
+    }
 }
 void play_keys_off(void)
 {
     int u, v;
-    pedal = 0;                    /* (or a keyboard pulled out with it down would leave it so) */
-    for (u = 0; u < NU; u++)
+    pedal = wheel = 0;            /* (or a keyboard pulled out with it down would leave it so) */
+    for (u = 0; u < NU; u++) {
+        one_all(u, -1);
         for (v = 0; v < NVOICE; v++)
-            if (voice[u][v].key >= 0)
+            if (single(u))
+                units_set(u, 0, CC_ON + v, 0);
+            else if (voice[u][v].key >= 0)
                 quiet(u, v);
+    }
 }
 
 /* ---- a keyboard's messages */
@@ -541,6 +616,8 @@ void play_midi(uint8_t st, uint8_t d1, uint8_t d2)
         key_up(d1);
         return;
     }
+    if (type == 0xE0)
+        wheel = (d2 << 7 | d1) - 8192;
     if (type != 0x90 && type != 0xB0)
         return;
     if (play.learn >= 0) {
@@ -579,6 +656,8 @@ void play_midi(uint8_t st, uint8_t d1, uint8_t d2)
         key_down(d1, d2);
     else if (d1 == 64)
         pedalled(d2 >= 64);
+    else if (d1 == 1)             /* the mod wheel, unless it has been learned as something else */
+        turned(B_MACRO1, d2);
     else if (d1 == 123 || d1 == 120)
         play_keys_off();
 }

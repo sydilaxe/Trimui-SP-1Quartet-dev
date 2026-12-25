@@ -20,7 +20,7 @@ const uint8_t main_item[NMAIN][2] = {{PR_SOUND, 0}, {PR_PLAY, 0}, {PR_CHORD, 0},
                                      {PR_FM, 0}, {PR_CUTOFF, 0}, {PR_RESONANCE, 0}, {PR_ON, 1}, {PR_ON, 2}, {PR_ON, 3}, {PR_ON, 4}};
 const uint8_t deep_row[NDEEP] = {PR_WAVE, PR_MORPH, PR_FOLD, PR_SYMMETRY, PR_FOLDMOVE, PR_FM, PR_FINE, PR_FEEDBACK, PR_CROSS,
                                  PR_FILTER, PR_CUTOFF, PR_RESONANCE, PR_DRIVE, PR_GATE,
-                                 PR_PLAY, PR_ATTACK, PR_DECAY, PR_SUSTAIN, PR_RELEASE, PR_VELOCITY, PR_KEYS,
+                                 PR_PLAY, PR_ATTACK, PR_DECAY, PR_SUSTAIN, PR_RELEASE, PR_VELOCITY, PR_KEYS, PR_VOICES, PR_GLIDE, PR_DETUNE,
                                  PR_ON, PR_NOTE, PR_OCTAVE, PR_RATIO, PR_LEVEL, PR_PAN,
                                  PR_SLOPES, PR_PACE, PR_DRIFT, PR_EBB, PR_PINGS, PR_LOWCUT, PR_HIGHCUT,
                                  PR_SOUND, PR_CHORD, PR_ROOT, PR_VOLUME};
@@ -117,7 +117,7 @@ void app_save(void)
     snprintf(t, sizeof t, "%s.new", conf);
     if (!(f = fopen(t, "w")))
         return;
-    fprintf(f, "quartet 1\n");
+    fprintf(f, "quartet 1\nstarters 1\n");
     for (u = 0; u < NU; u++)
         if (unit[u].id)
             fprintf(f, "place %d %u\n", u, (unsigned)unit[u].id);
@@ -133,7 +133,7 @@ void app_init(const char *data)
 {
     char d[420], line[160], key[16];
     FILE *f;
-    int at;
+    int at, starters = 0;
     memset(&app, 0, sizeof app);
     memset(held, 0, sizeof held);
     ticked = dirty = 0;
@@ -145,14 +145,15 @@ void app_init(const char *data)
     mkdir(d, 0755);
     sounds_init(d);
     snprintf(conf, sizeof conf, "%s/quartet.txt", data);
-    if (!(f = fopen(conf, "r")))
-        return;
-    while (fgets(line, sizeof line, f)) {
+    f = fopen(conf, "r");
+    while (f && fgets(line, sizeof line, f)) {
         unsigned id;
         int u;
         if (sscanf(line, "%15s %n", key, &at) < 1)
             continue;
-        if (!strcmp(key, "place")) {
+        if (!strcmp(key, "starters")) {
+            starters = 1;
+        } else if (!strcmp(key, "place")) {
             if (sscanf(line + at, "%d %u", &u, &id) == 2 && u >= 0 && u < NU)
                 units_place(u, id);
         } else if (!strcmp(key, "slot")) {
@@ -161,7 +162,12 @@ void app_init(const char *data)
             play_load(key, line + at);
         }
     }
-    fclose(f);
+    if (f)
+        fclose(f);
+    if (!starters) {              /* once: one deleted stays away */
+        sounds_starters();
+        app_save();
+    }
 }
 
 /* ---- pages */

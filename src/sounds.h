@@ -16,6 +16,7 @@ int sounds_play(int i, int sel);                   /* 0: could not be read */
 int sounds_store(int i, int sel);                  /* over i; -1: a new one. Its number now, -1 failed */
 int sounds_rename(int i, const char *to);          /* its number now, -1: taken, or not a name */
 int sounds_delete(int i);
+void sounds_starters(void);                        /* the ones it comes with, those not there */
 void sounds_tick(void);                            /* sends what waits, a little at a time */
 int sounds_busy(int u);
 void sounds_swap(int a, int b);                    /* two units changed places */

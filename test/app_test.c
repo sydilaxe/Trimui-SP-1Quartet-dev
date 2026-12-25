@@ -79,6 +79,7 @@ static void run(int ms)
 static void press(int k) { app_key(k, 1, t); run(20); app_key(k, 0, t); run(20); }
 static void presses(int k, int n) { while (n--) press(k); }
 static void key(int st, int a, int b) { uint8_t m[3] = {(uint8_t)st, (uint8_t)a, (uint8_t)b}; int k; for (k = 0; k < nplug; k++) if (plug[k] < 0) units_rx(k, m, 3); run(20); }
+static int had(const char *nm, char (*of)[NAMELEN], int n) { while (n--) if (!strcmp(of[n], nm)) return 1; return 0; }
 static void start(void) { UnitsIo io = {count, name, send_, play_midi}; units_init(&io); app_init(dir); }
 static void hold_keys(int v) { int u; for (u = 0; u < 4; u++) units_set(u, 0, CC_KEYS, v ? 127 : 0); run(100); }
 static void shot(const char *nm)
@@ -119,7 +120,8 @@ int main(int c, char **a)
     }
 
     /* ---- none, one, four, five */
-    start(); run(200); shot("0-none"); check(units_count() == 0, "no SP-1: nothing, no harm");
+    start(); check(nsound == 16, "it comes with sixteen sounds"); while (nsound) sounds_delete(0);
+    run(200); shot("0-none"); check(units_count() == 0, "no SP-1: nothing, no harm");
     presses(K_A_, 2); press(K_X_); press(K_START_);
     plug[0] = 0; nplug = 1; run(1500);
     check(units_count() == 1 && unit[0].id == ID[0], "one SP-1: found");
@@ -293,6 +295,47 @@ int main(int c, char **a)
       check(app.view == V_UPDATE && i > 60, "offered when it is quiet"); app_key(K_A_, 1, t); app_key(K_A_, 0, t); check(!app.ask, "an A meant for the page before: not taken"); run(1000); shot("16-update"); press(K_A_); check(app.ask == ASK_INSTALL, "A: get it"); app.ask = 0;
       app.news = NEW_COMING; app.news_at = 60; press(K_B_); check(app.view == V_UPDATE, "it is let finish"); shot("17-getting"); app.news = NEW_FAILED; strcpy(app.why, "update check: cannot reach api.github.com, name or service not known, and so on and so on"); shot("18-failed"); press(K_B_); check(app.view == V_MAIN, "B: later");
       app.news = NEW_CURRENT; press(K_MENU_); app.menu = 5; press(K_A_); check(app.view == V_UPDATE && app.ask == ASK_CHECK, "from the menu: looks"); app.ask = app.news = app.menu = 0; press(K_MENU_); }
+    /* MONO and UNISON, the wheels, the sounds it comes with */
+    { int was_keys = play.keys, h; static float l[256], r[256]; static char mine[MAXSOUND][NAMELEN];
+      play.keys = KEYS_SPREAD;
+      for (k = 0; k < 4; k++) param_play(k, PLAY_LEAD);
+      play_keys_off(); run(300);
+      key(0x90, 60, 90); run(50); key(0x90, 64, 90); run(50);
+      check(on_count() == 2, "four SP-1s in MONO: a key each");
+      key(0x90, 65, 90); run(50); key(0x90, 67, 90); run(50); key(0x90, 69, 90); run(50);
+      for (n = k = 0; k < 4; k++) n += s[k].note(0) == 69;
+      check(on_count() == 4 && n == 1, "a fifth key: one slides to it");
+      key(0x80, 69, 0); run(50); for (n = k = 0; k < 4; k++) n += s[k].note(0) == 60;
+      check(on_count() == 4 && n == 1, "and back when it is let go");
+      key(0xB0, 64, 127); key(0x80, 60, 0); key(0x80, 64, 0); run(50); check(on_count() == 4, "the pedal"); key(0xB0, 64, 0); run(50); check(on_count() == 2, "and up");
+      play_let_go(); run(50); check(on_count() == 0, "let go of"); key(0x80, 65, 0); key(0x80, 67, 0);
+      play.keys = KEYS_ONE; play.chosen = 0; param_play(0, PLAY_UNISON); run(200);
+      key(0x90, 60, 90); run(50); check(on_count() == 4 && s[0].note(0) == 60 && s[0].note(3) == 60 && units_get(0, 4, CC_NOTE) == 60, "UNISON: all four on it, and the app knows");
+      { char w[20]; param_text(0, PR_PLAY, 0, w, sizeof w); check(!strcmp(w, "UNISON"), "PLAY says so"); }
+      key(0xE0, 127, 127); run(100); check(unit[0].bend == 8191 && unit[1].bend == 0, "the pitch wheel: the SP-1 played, no other"); key(0xE0, 0, 64); run(100); check(unit[0].bend == 0, "and back");
+      { float mw = play.macro[0].value; key(0xB0, 1, 127); check(play.macro[0].value == 1.0f, "the mod wheel: macro 1"); play.macro[0].value = mw; }
+      key(0x80, 60, 0); run(50); check(on_count() == 0, "let go");
+      param_play(0, PLAY_DRONE); units_set(0, 0, CC_VOICES, 64); for (k = 0; k < 4; k++) units_set(0, 0, CC_ON + k, 0);
+      run(200); key(0x90, 60, 90); key(0x80, 60, 0); run(50); key(0x90, 67, 90); key(0x80, 67, 0); run(50); check(on_count() == 1 && s[0].note(0) == 67, "MONO as a drone: a key moves it");
+      key(0x90, 67, 90); key(0x80, 67, 0); run(50); check(on_count() == 0, "the same again: let go");
+      n = nsound; for (h = 0; h < n; h++) strcpy(mine[h], sound[h].name);
+      sounds_starters(); check(nsound == n + 16, "the sounds it comes with: back"); param_play(0, PLAY_DRONE); run(100);
+      for (h = 0; h < nsound; h++) {      /* each played from a drone, a low key and a high one */
+          float e[2] = {0, 0}, pk = 0, z = 0, last = 0; int o; char w[90];
+          if (had(sound[h].name, mine, n)) continue;
+          param_play(0, PLAY_DRONE); run(100); sounds_play(h, 1); run(400);
+          for (o = 0; o < 2; o++) {
+              key(0x90, o ? 62 : 38, 100); run(20);
+              for (i = 0; i < 190; i++) { s[0].audio(l, r, 256); for (k = 0; k < 256; k++) { float a = fabsf(l[k]) + fabsf(r[k]); e[o] += a * a / 4; pk = fmaxf(pk, fmaxf(fabsf(l[k]), fabsf(r[k]))); if (o) z += last < 0 && l[k] >= 0; last = l[k]; } }
+              key(0x80, o ? 62 : 38, 0); run(20); for (i = 0; i < 400; i++) s[0].audio(l, r, 256);
+          }
+          snprintf(w, sizeof w, "%-12s low %.1f dB, high %.1f dB, peak %.2f, %.0f a second", sound[h].name, 10 * log10f(e[0] / 190 / 256 + 1e-12f), 10 * log10f(e[1] / 190 / 256 + 1e-12f), pk, z);
+          check(e[0] / 48640 > 1e-5f && e[1] / 48640 > 1e-5f && pk < 0.95f && on_count() == 0, w);
+      }
+      for (h = nsound - 1; h >= 0; h--) if (!had(sound[h].name, mine, n)) sounds_delete(h);
+      check(nsound == n, "only those deleted");
+      for (k = 0; k < 4; k++) param_play(k, PLAY_DRONE);
+      run(200); play_keys_off(); play.keys = was_keys; }
     /* a held note, and things unplugged */
     { int np = nplug, was[8], kb = -1; memcpy(was, plug, sizeof was); play.keys = KEYS_SPREAD; for (k = 0; k < np; k++) if (plug[k] < 0) kb = k;
       for (k = 0; k < 4; k++) param_play(k, PLAY_ORGAN); play_keys_off(); run(300); key(0x90, 60, 90); key(0x90, 64, 90); check(on_count() == 2, "two held");

@@ -59,6 +59,8 @@ MORPH, SYMMETRY, FEEDBACK, CROSS, DRIVE, filter and note.
 
 ![The sounds page](docs/sounds.png)
 
+- **It comes with sixteen sounds for playing**: basses, leads, plucks, keys and pads, from ACID WIRE to WARM PAD. Change or delete
+  them; they don't come back by themselves. Played on a drone, one makes it a synth.
 - **The library** is on the Brick's card, as many as 400: one SP-1's sound, or a set of all that are connected. A plays
   one, X names it, Y saves over it, SELECT deletes it. They are text files in `data/sounds`, so they can be copied and
   backed up.
@@ -94,12 +96,19 @@ what is let go.
 - **Drone**: START brings its chord in slowly, and a key stays on till it is pressed again.
 - **Synth**: silent till it is played, and a note sounds while its key is held. PLAY, on the front page under the sound's
   name, picks an envelope: **PLUCK** (at once, 0.4 s and gone), **KEYS** (falls to a third, short end), **BRASS** (a soft
-  start, stays up), **PAD** (0.6 s in, 2 s out), **ORGAN** (on and off, every key alike).
+  start, stays up), **PAD** (0.6 s in, 2 s out), **ORGAN** (on and off, every key alike), **LEAD** (one
+  voice that slides from key to key) or **UNISON** (the same with all four voices on each note, a little apart).
+
+**VOICES**, on the edit page, is what a key plays on an SP-1: POLY, a voice for each; MONO, one voice; UNISON, all four. In the
+last two, a key played while another is held slides there and back again: GLIDE is how slowly, DETUNE how far apart UNISON's
+voices are. Spread over several SP-1s, each is one such voice. The **pitch wheel** bends two semitones, on the SP-1s the keys
+play; the **mod wheel** turns macro 1, unless you have it learned as something else.
 
 ATTACK, DECAY, SUSTAIN, RELEASE and VELOCITY, on the edit page, change it from there (PLAY then says MY SYNTH). With some SP-1s
 as synths and others as drones, the keys go to the synths and the others drone on. A sound saved from a synth brings its
 envelope back; a drone's sound on a synth gives it the timbre alone. Kept in an SP-1's slot, it plays the same way from a
-keyboard with no Brick. All of this needs SP-1 firmware that has envelopes.
+keyboard with no Brick. All of this needs SP-1 firmware that has envelopes, and
+MONO, UNISON, GLIDE and the pitch wheel need 0.2.0.
 
 Its knobs and pads are learned, not assumed. For the Korg nanoKEY Studio: MENU, SETUP, down to `KNOB: MACRO 1`, press A,
 then turn the eight knobs, slide across and then up the X/Y pad, and press the eight pads, in that order. It goes from

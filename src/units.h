@@ -10,10 +10,10 @@
 #define BANKS (1 + NVOICE)        /* 0 the unit's own numbers, 1..4 a voice's timbre, waveform and note */
 
 /* control changes */
-enum { CC_VOLUME = 7, CC_MORPH = 12, CC_FEEDBACK, CC_CROSS, CC_DRIVE, CC_FINE, CC_FOLDMOVE, CC_GATE,
+enum { CC_GLIDE = 5, CC_VOLUME = 7, CC_MORPH = 12, CC_FEEDBACK, CC_CROSS, CC_DRIVE, CC_FINE, CC_FOLDMOVE, CC_GATE,
        CC_FOLD = 20, CC_FM, CC_CUTOFF, CC_RESONANCE, CC_SLOPES, CC_PACE, CC_DRIFT, CC_SYMMETRY,
        CC_EBB, CC_PINGS, CC_LOWCUT, CC_HIGHCUT, CC_ON = 80, CC_FILTER = 84, CC_WAVE, CC_CHORD, CC_PATCH, CC_KEPT, CC_ROOT, CC_NOTE,
-       CC_SUSTAIN = 70, CC_RELEASE = 72, CC_ATTACK, CC_DECAY = 75, CC_VELOCITY, CC_KEYS, CC_LEVEL = 102, CC_RATIO, CC_OCTAVE, CC_PAN };
+       CC_SUSTAIN = 70, CC_RELEASE = 72, CC_ATTACK, CC_DECAY = 75, CC_VELOCITY, CC_KEYS, CC_VOICES, CC_DETUNE = 94, CC_LEVEL = 102, CC_RATIO, CC_OCTAVE, CC_PAN };
 
 typedef struct {
     int (*count)(void);                              /* MIDI ports now */
@@ -32,6 +32,7 @@ typedef struct {
     uint32_t touched;             /* when a hand on the SP-1 last moved something (ms), 0 never */
     int touched_bank, touched_cc;
     float lean[BANKS][128];       /* as last sent */
+    int bend;                     /* the same */
     uint32_t settled;             /* its first flood of numbers is over by then: later ones are a hand's */
     uint32_t asked;               /* when we last set something: its answers are not a hand's */
 } Unit;
@@ -51,6 +52,8 @@ int units_newer(int cc);                             /* a number that older firm
 void units_set(int u, int bank, int cc, int v);
 void units_lean(int u, int bank, int cc, float by);  /* -1..1 from its setting; sent if it moved */
 void units_note(int u, int v, int note, int vel);    /* a voice's own note struck, 1..127; 0: let go */
+void units_key(int u, int note, int vel);            /* a key for the unit to share out itself (MONO, UNISON); 0: let go */
+void units_bend(int u, int by);                      /* its pitch, -8192..8191: two semitones each way */
 void units_keep(int u, int slot);                    /* its sound now into its slot 0..3, through power off */
 void units_forget(int u, int slot);                  /* a slot emptied; -1: all, and its first patch (the reset) */
 void units_show(int u);                              /* its lights flash */

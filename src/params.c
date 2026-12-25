@@ -26,17 +26,21 @@ const Param param[NPARAM] = {
     {"FILTER", CC_FILTER, K_FILTER, U | V}, {"ATTACK", CC_ATTACK, K_TIME, U},
     {"DECAY", CC_DECAY, K_TIME, U},       {"SUSTAIN", CC_SUSTAIN, K_LEVEL, U},
     {"RELEASE", CC_RELEASE, K_TIME, U},   {"VELOCITY", CC_VELOCITY, K_LEVEL, U},
-    {"KEYS", CC_KEYS, K_KEYS, U},         {"PLAY", CC_KEYS, K_PLAY, U},
+    {"KEYS", CC_KEYS, K_KEYS, U},         {"VOICES", CC_VOICES, K_VOICES, U},
+    {"GLIDE", CC_GLIDE, K_LEVEL, U},      {"DETUNE", CC_DETUNE, K_LEVEL, U},
+    {"PLAY", CC_KEYS, K_PLAY, U},
 };
 const char *const patch_name[8] = {"SINE", "FOLD", "HOLLOW", "REED", "GLASS", "BRASS", "TIDAL", "GROWL"};
-const uint8_t how_cc[NHOW] = {CC_ATTACK, CC_DECAY, CC_SUSTAIN, CC_RELEASE, CC_VELOCITY, CC_KEYS};
+const uint8_t how_cc[NHOW] = {CC_ATTACK, CC_DECAY, CC_SUSTAIN, CC_RELEASE, CC_VELOCITY, CC_GLIDE, CC_VOICES, CC_KEYS};
 const How how[NPLAY] = {          /* (a time: 4 ms at 0, twice as long every 11) */
-    {"DRONE", {96, 96, 127, 107, 64, 0}},       /* 1.5 s in, 3 s out */
-    {"PLUCK", {0, 75, 0, 70, 100, 127}},        /* at once, 0.4 s and gone */
-    {"KEYS", {3, 92, 50, 67, 90, 127}},         /* falls over a second to a third, 0.25 s out */
-    {"BRASS", {44, 75, 95, 63, 70, 127}},       /* 60 ms in, stays up, 0.2 s out */
-    {"PAD", {81, 96, 110, 101, 40, 127}},       /* 0.6 s in, 2 s out */
-    {"ORGAN", {11, 64, 127, 37, 0, 127}},       /* on and off, every key alike */
+    {"DRONE", {96, 96, 127, 107, 64, 0, 0, 0}},       /* 1.5 s in, 3 s out */
+    {"PLUCK", {0, 75, 0, 70, 100, 0, 0, 127}},        /* at once, 0.4 s and gone */
+    {"KEYS", {3, 92, 50, 67, 90, 0, 0, 127}},         /* falls over a second to a third, 0.25 s out */
+    {"BRASS", {44, 75, 95, 63, 70, 0, 0, 127}},       /* 60 ms in, stays up, 0.2 s out */
+    {"PAD", {81, 96, 110, 101, 40, 0, 0, 127}},       /* 0.6 s in, 2 s out */
+    {"ORGAN", {11, 64, 127, 37, 0, 0, 0, 127}},       /* on and off, every key alike */
+    {"LEAD", {5, 92, 100, 55, 60, 28, 64, 127}},      /* one voice, sliding from key to key */
+    {"UNISON", {8, 92, 100, 64, 60, 20, 127, 127}},   /* the same with all four on a note */
 };
 static const char *const RATIO[8] = {"1/2", "1", "3/2", "2", "5/2", "3", "4", "5"};
 static const char *const WAVE[4] = {"SINE", "TRIANGLE", "SQUARE", "SAW"};
@@ -64,7 +68,7 @@ int param_get(int u, int p, int col)
     int b, c, k, i;
     if (param[p].kind == K_PLAY && !col) {
         for (k = 0; k < NPLAY; k++) {
-            for (i = 0; i < NHOW && units_get(u, 0, how_cc[i]) == how[k].set[i]; i++) {}
+            for (i = 0; i < NHOW && (units_get(u, 0, how_cc[i]) == how[k].set[i] || (i < NHOW - 1 && units_get(u, 0, how_cc[i]) < 0)); i++) {}   /* (older firmware hasn't them all) */
             if (i == NHOW)
                 return k;
         }
@@ -87,6 +91,7 @@ void param_play(int u, int k)
 }
 
 static int clip(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+static int voices(int v) { return v < 43 ? 0 : v < 85 ? 1 : 2; }
 static int octave(int v) { return v < 43 ? 0 : v < 85 ? 1 : 2; }
 
 void param_step(int u, int p, int col, int d, int big)
@@ -103,6 +108,7 @@ void param_step(int u, int p, int col, int d, int big)
     case K_WAVE: v = col ? (v + d + 5) % 5 : (v + d + 4) % 4; break;
     case K_FILTER: v = col ? (v + d + 9) % 9 : (v + d + 8) % 8; break;
     case K_KEYS: v = d > 0 ? 127 : 0; break;
+    case K_VOICES: v = clip(voices(v) + d, 0, 2) * 64; v = v > 127 ? 127 : v; break;
     case K_CHORD: v = (v + d + 4) % 4; break;
     case K_ROOT: v = clip(v + d, 26, 62); break;
     case K_ON: v = d > 0 ? 127 : 0; break;
@@ -133,7 +139,7 @@ void param_plain(int u, int p, int col)
     switch (param[p].kind) {
     case K_SOUND: case K_CHORD: case K_WAVE: case K_FILTER: case K_NOTE: break;
     case K_ON: return;
-    case K_KEYS: break;
+    case K_KEYS: case K_VOICES: break;
     case K_TIME: v = p == PR_RELEASE ? 107 : 96; break;
     case K_ROOT: v = 38; break;
     case K_RATIO: v = 24; break;
@@ -142,6 +148,8 @@ void param_plain(int u, int p, int col)
         v = col && param[p].kind == K_TIMBRE ? 64 : p == PR_CUTOFF ? 127 : p == PR_GATE ? 64 : 0;
         if (p == PR_LEVEL)
             v = 95;
+        if (p == PR_DETUNE)
+            v = 44;
         if (p == PR_SUSTAIN || p == PR_VELOCITY)
             v = p == PR_SUSTAIN ? 127 : 64;
         if (p == PR_VOLUME)
@@ -165,6 +173,7 @@ void param_value_text(int p, int col, int v, char *out, int n)
     case K_WAVE: snprintf(out, (size_t)n, "%s", col ? (v ? WAVE[(v - 1) & 3] : "=") : WAVE[v & 3]); break;
     case K_FILTER: snprintf(out, (size_t)n, "%s", col ? (v ? FILTER[(v - 1) & 7] : "=") : FILTER[v & 7]); break;
     case K_KEYS: snprintf(out, (size_t)n, v >= 64 ? "WHILE HELD" : "STAY"); break;
+    case K_VOICES: snprintf(out, (size_t)n, "%s", voices(v) == 0 ? "POLY" : voices(v) == 1 ? "MONO" : "UNISON"); break;
     case K_PLAY: snprintf(out, (size_t)n, "%s", v < NPLAY ? how[v].name : v == PLAY_MINE ? "MY SYNTH" : "MY DRONE"); break;
     case K_TIME: {                /* as the firmware has it: 4 ms to 10 s */
         float s = 0.004f * exp2f(11.312f * (float)v / 127.0f);

@@ -34,6 +34,7 @@ static int keys(Set *k)
     for (i = CC_FOLD; i <= CC_HIGHCUT; i++) ADD(0, i);
     for (i = CC_MORPH; i <= CC_GATE; i++) ADD(0, i);
     for (i = 0; i < NHOW; i++) ADD(0, how_cc[i]);
+    ADD(0, CC_DETUNE);
     for (i = CC_LEVEL; i < CC_LEVEL + 16; i++) ADD(0, i);
     for (b = 1; b < BANKS; b++) {
         for (i = 0; i < 8; i++) ADD(b, T[i]);
@@ -179,6 +180,7 @@ int sounds_play(int i, int sel)
             continue;
         for (k = 0; k < BANKS; k++)
             put_in(w, k, CC_FILTER, 0, 0);
+        put_in(w, 0, CC_DETUNE, 44, 0);
         played(w, u);
         w->at = 0;
         call(u, sound[i].name);
@@ -253,6 +255,71 @@ int sounds_store(int i, int sel)
         if ((!sel || sel == u + 1) && units_here(u))
             call(u, nm);
     return i;
+}
+
+/* the sounds it comes with, for playing: how each is played, and what of it isn't plain */
+static const struct { const char *name; uint8_t how, set[11][2]; } START[] = {
+    {"SUB BASS", PLAY_LEAD, {{CC_FOLD, 12}, {CC_CUTOFF, 70}, {CC_DRIVE, 40}, {CC_ATTACK, 3}, {CC_SUSTAIN, 90}, {CC_LEVEL, 118}}},
+    {"FOLD BASS", PLAY_LEAD, {{CC_FOLD, 62}, {CC_CUTOFF, 62}, {CC_RESONANCE, 25}, {CC_SYMMETRY, 30}, {CC_DECAY, 80}, {CC_SUSTAIN, 65}, {CC_ATTACK, 0}, {CC_LEVEL, 122}}},
+    {"ACID WIRE", PLAY_LEAD, {{CC_WAVE, 3}, {CC_CUTOFF, 52}, {CC_RESONANCE, 84}, {CC_DRIVE, 50}, {CC_DECAY, 80}, {CC_SUSTAIN, 45}, {CC_ATTACK, 0}, {CC_GLIDE, 36}, {CC_LEVEL, 112}}},
+    {"BIG BASS", PLAY_UNISON, {{CC_WAVE, 2}, {CC_CUTOFF, 48}, {CC_RESONANCE, 20}, {CC_DECAY, 85}, {CC_SUSTAIN, 70}, {CC_ATTACK, 0}, {CC_DETUNE, 34}}},
+    {"GLIDE LEAD", PLAY_LEAD, {{CC_WAVE, 3}, {CC_CUTOFF, 78}, {CC_RESONANCE, 45}, {CC_GLIDE, 42}, {CC_DRIFT, 25}, {CC_LEVEL, 118}}},
+    {"FM LEAD", PLAY_LEAD, {{CC_FM, 58}, {CC_FEEDBACK, 50}, {CC_FOLD, 15}, {CC_CUTOFF, 95}, {CC_DRIFT, 25}, {CC_LEVEL, 118}}},
+    {"HUGE SAW", PLAY_UNISON, {{CC_WAVE, 3}, {CC_CUTOFF, 92}, {CC_RESONANCE, 15}, {CC_DETUNE, 58}, {CC_DRIFT, 30}}},
+    {"HOLLOW LEAD", PLAY_UNISON, {{CC_WAVE, 1}, {CC_FOLD, 30}, {CC_CUTOFF, 80}, {CC_RESONANCE, 50}, {CC_DETUNE, 25}, {CC_GLIDE, 36}}},
+    {"BONGO", PLAY_PLUCK, {{CC_FOLD, 28}, {CC_FM, 34}, {CC_CUTOFF, 70}, {CC_DECAY, 62}, {CC_RELEASE, 62}, {CC_GATE, 90}, {CC_RATIO, 40}, {CC_LEVEL, 127}}},
+    {"GLASS PLUCK", PLAY_PLUCK, {{CC_FM, 52}, {CC_CUTOFF, 100}, {CC_DECAY, 84}, {CC_RELEASE, 80}, {CC_RATIO, 104}, {CC_LEVEL, 127}}},
+    {"REED KEYS", PLAY_KEYS, {{CC_FOLD, 38}, {CC_FM, 45}, {CC_SYMMETRY, 60}, {CC_CUTOFF, 82}, {CC_RESONANCE, 15}, {CC_LEVEL, 108}}},
+    {"BELL KEYS", PLAY_PLUCK, {{CC_FM, 48}, {CC_FINE, 45}, {CC_CUTOFF, 115}, {CC_DECAY, 104}, {CC_RELEASE, 98}, {CC_RATIO, 120}, {CC_LEVEL, 112}}},
+    {"SOFT ORGAN", PLAY_ORGAN, {{CC_WAVE, 1}, {CC_FOLD, 22}, {CC_CUTOFF, 85}, {CC_DRIFT, 30}, {CC_ATTACK, 25}, {CC_RELEASE, 50}}},
+    {"WARM PAD", PLAY_PAD, {{CC_WAVE, 3}, {CC_CUTOFF, 58}, {CC_RESONANCE, 20}, {CC_DRIFT, 65}, {CC_SLOPES, 25}, {CC_LEVEL, 127}}},
+    {"FOLD PAD", PLAY_PAD, {{CC_FOLD, 38}, {CC_FOLDMOVE, 55}, {CC_CUTOFF, 82}, {CC_DRIFT, 55}, {CC_SLOPES, 30}, {CC_PACE, 70}, {CC_LEVEL, 127}}},
+    {"BRASS SWELL", PLAY_BRASS, {{CC_WAVE, 3}, {CC_CUTOFF, 55}, {CC_RESONANCE, 28}, {CC_DRIFT, 35}, {CC_DRIVE, 30}, {CC_LEVEL, 115}}},
+};
+static int plain(int how_, int bank, int cc)
+{
+    static const uint8_t PAN[NVOICE] = {53, 93, 19, 121};
+    int i;
+    if (bank)
+        return cc == CC_WAVE || cc == CC_NOTE || cc == CC_FILTER ? 0 : 64;
+    for (i = 0; i < NHOW; i++)
+        if (how_cc[i] == cc)
+            return how[how_].set[i];
+    if (cc >= CC_LEVEL)
+        return (cc - CC_LEVEL) % 4 == 0 ? 95 : (cc - CC_LEVEL) % 4 == 1 ? 24 : (cc - CC_LEVEL) % 4 == 2 ? 64 : PAN[(cc - CC_LEVEL) / 4];
+    return cc == CC_CUTOFF ? 127 : cc == CC_GATE ? 64 : cc == CC_DETUNE || cc == CC_PACE ? 44 : cc == CC_DRIFT ? 15 : 0;
+}
+void sounds_starters(void)
+{
+    char p[460];
+    Set k[MAXSET];
+    const int n = keys(k);
+    unsigned s;
+    int j, i;
+    for (s = 0; s < sizeof START / sizeof START[0]; s++) {
+        FILE *f;
+        path(p, sizeof p, START[s].name);
+        if (nsound == MAXSOUND || find(START[s].name) >= 0 || !(f = fopen(p, "w")))
+            continue;
+        fprintf(f, "quartet sound 1\npart\n");
+        for (j = 0; j < n; j++) {
+            int v = plain(START[s].how, k[j].bank, k[j].cc);
+            /* (LEVEL and RATIO are every voice's; a 0 at the end is no setting) */
+            const int cc = k[j].cc >= CC_LEVEL ? CC_LEVEL + (k[j].cc - CC_LEVEL) % 4 : k[j].cc;
+            for (i = 0; i < 11 && !k[j].bank; i++)
+                if (START[s].set[i][0] == cc && cc)
+                    v = START[s].set[i][1];
+            if (cc != CC_ROOT)    /* (the root is the player's) */
+                fprintf(f, "%d %d %d\n", k[j].bank, k[j].cc, v);
+        }
+        if (fclose(f)) {
+            unlink(p);
+            continue;
+        }
+        strcpy(sound[nsound].name, START[s].name);
+        sound[nsound++].parts = 1;
+    }
+    qsort(sound, (size_t)nsound, sizeof sound[0], by_name);
 }
 
 int sounds_rename(int i, const char *to)

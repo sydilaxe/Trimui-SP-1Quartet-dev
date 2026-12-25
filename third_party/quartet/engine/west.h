@@ -45,6 +45,7 @@ enum {
     W_FINE, W_FOLDMOVE, W_GATE,                             /* from an app only */
     W_ATTACK, W_DECAY, W_SUSTAIN, W_RELEASE,                /* page 5, PLAY */
     W_VELOCITY, W_KEYS,
+    W_GLIDE, W_VOICES, W_DETUNE,
     W_NSET
 };
 /* MORPH     the waveform on towards the next ones: sine, triangle, square, saw, round again
@@ -57,7 +58,12 @@ enum {
  * ATTACK, DECAY, RELEASE  4 ms to 10 s (to two thirds of the way); they start as a drone's swell, 1.5 s in and 3 s out
  * SUSTAIN   where DECAY goes to; at the bottom a note is only struck
  * VELOCITY  how much softer, and through the gate duller, a key played softly is: 0 not at all, 1 by 24 dB
- * KEYS      below the middle a key's note stays until it is pressed again, above it sounds while held */
+ * KEYS      below the middle a key's note stays until it is pressed again, above it sounds while held
+ * GLIDE     how slowly a sounding voice slides to a new note: 0 as quick as its ATTACK lets it, 1 in seconds
+ * VOICES    what a key plays, in thirds: POLY a voice of its own; MONO always voice 1, sliding between keys held together,
+ *           and back; UNISON the same with all four on one note
+ * DETUNE    how far apart UNISON's four are: to 35 cents each way */
+enum { VOICES_POLY, VOICES_MONO, VOICES_UNISON };
 /* a voice's own timbre: how far from the unit's it is, 0.5 not at all, 0 and 1 all the way down and up */
 enum { T_FOLD, T_FM, T_CUTOFF, T_RESONANCE, T_SYMMETRY, T_MORPH, T_FEEDBACK, T_CROSS, T_DRIVE, T_FINE, T_FOLDMOVE, T_GATE };
 enum { V_LEVEL, V_RATIO, V_OCTAVE, V_PAN };
@@ -88,8 +94,10 @@ int west_note_now(int v);
 void west_key(int note, float vel);      /* a key pressed, vel 0..1: a free voice takes it, or the one that has had its own
                                           * the longest. The same key again lets it go (KEYS down) or strikes it again */
 void west_key_up(int note);              /* a key let go: nothing unless KEYS is up */
+void west_bend(float x);                 /* every voice's pitch, -1..1: two semitones each way */
+int west_voices_now(void);               /* VOICES_ */
 void west_pedal(int down);               /* down: keys let go sound on until it is up */
-void west_plain(void);                   /* the filter LOW, the envelope a drone's swell, KEYS down: what patches leave alone */
+void west_plain(void);                   /* the filter LOW, the envelope a drone's swell, KEYS down, POLY: what patches leave alone */
 int west_root_now(void);                 /* its MIDI note */
 void west_wave(int w);                   /* the voices' waveform, WAVE_ */
 int west_wave_now(void);
@@ -108,7 +116,7 @@ const char *west_patch_name(int i);
 
 /* the whole sound, to keep and to bring back: every setting, the chord, root, waveforms, filters and notes (not leans). Brought
  * back, the voices sounding stay on; with none, PLAY starts the ones that were */
-#define WEST_SOUND 197u
+#define WEST_SOUND 203u
 uint32_t west_keep(uint8_t *b);          /* its length, WEST_SOUND */
 int west_bring(const uint8_t *b, uint32_t n);   /* 0: not a sound of ours, nothing changed */
 
