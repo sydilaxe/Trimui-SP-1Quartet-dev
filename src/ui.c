@@ -751,10 +751,20 @@ static void setup_page(void)
                            : "A learn from here down   SELECT forget   MENU back");
 }
 
+static int loading;
+void ui_loading(int on) { loading = on; }
+
 static void page(void)
 {
     int u;
     box(0, 0, UI_W, UI_H, TABLE);
+    if (loading) {
+        const int w = width(&F_BIG, "QUARTET");
+        box((UI_W - w) / 2 - 26, 340, 10, 44, RED);
+        put_mid(&F_BIG, UI_W / 2, 342, INK, "QUARTET");
+        put_mid(&F_MID, UI_W / 2, 430, FAINT, "LOADING...");
+        return;
+    }
     for (u = 0; u < NU; u++)
         if (units_here(u) || !units_count())
             unit_face(u);
