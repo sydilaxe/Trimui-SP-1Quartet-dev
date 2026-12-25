@@ -117,6 +117,10 @@ static struct {
     uint32_t since[NV], turn;            /* when each voice was given its note */
     uint8_t on, kept, pedal, waits;      /* waits: voices whose key is up, for the pedal */
     uint8_t held[8], nheld;              /* MONO and UNISON: the keys down, the newest last */
+    uint8_t mine, going;                 /* SELF: the voices it put on; not stopped */
+    int step;                            /* where in the scale it was last */
+    float due, left[NV];                 /* the next note, in notes; how long each still has, seconds; 0: till wanted */
+    uint32_t seed, ms;
 } st;
 /* what the render reads, each a word: set by the main loop, taken at a block's start */
 static volatile float c_set[W_NSET] /* the setting and its lean */, c_hz[NV];
@@ -819,6 +823,7 @@ void west_note(int v, int note)
 int west_note_now(int v) { return v >= 0 && v < NV ? st.note[v] : -1; }
 /* MONO and UNISON: a key moves the sound to its note. Struck when it is the first one down, or if a note dies away by
  * itself; else it slides there, and back to the key still held when it is let go */
+static int self(void) { return st.set[W_SELF] >= 0.005f; }
 static unsigned crew(void) { return west_voices_now() == VOICES_UNISON ? (1u << NV) - 1u : 1u; }
 static void all_to(int note)
 {
@@ -873,15 +878,15 @@ void west_key(int note, float vel)
         return;
     }
     for (v = 0; v < NV; v++)
-        if ((st.on >> v & 1u) && st.note[v] == note) {
+        if ((st.on & ~st.mine) >> v & 1u && st.note[v] == note) {
             if (st.set[W_KEYS] >= 0.5f || st.set[W_SUSTAIN] < 0.02f)
                 west_strike(v, vel);     /* (a note that dies away by itself has nothing to let go) */
             else
                 west_track(v);
             return;
         }
-    for (v = 0; v < NV; v++) {           /* the silent ones first, then the chord's, then the oldest; */
-        uint32_t s = (st.on >> v & 1u ? st.note[v] < 0 ? 0x80000000u : 0x40000000u : 0xC0000000u) + (st.turn - st.since[v]);
+    for (v = 0; v < NV; v++) {           /* the silent ones first, then the chord's and SELF's, then the oldest */
+        uint32_t s = (st.on >> v & 1u ? st.note[v] < 0 || (st.mine >> v & 1u) ? 0x80000000u : 0x40000000u : 0xC0000000u) + (st.turn - st.since[v]);
         if (s > score)
             score = s, best = v;
     }
@@ -900,7 +905,7 @@ void west_key_up(int note)
         return;
     }
     for (v = 0; v < NV; v++)
-        if ((st.on >> v & 1u) && st.note[v] == note) {
+        if (((st.on & ~st.mine) >> v & 1u) && st.note[v] == note) {
             if (st.pedal)
                 st.waits |= (uint8_t)(1u << v);
             else
@@ -917,6 +922,84 @@ void west_pedal(int down)
     if (!down)
         st.waits = 0;
 }
+
+/* ---- by itself */
+static float chance(void)                /* 0..1, the main loop's own */
+{
+    return 0.5f + 0.5f * rndf(&st.seed);
+}
+static int self_note(void)
+{
+    static const struct { uint8_t n, at[7]; } CH[WEST_NCHORD] = {{2, {0, 7}}, {3, {0, 3, 7}}, {4, {0, 4, 7, 10}}, {4, {0, 2, 5, 7}}},
+        SC[WEST_NSCALE - 1] = {{5, {0, 2, 4, 7, 9}}, {5, {0, 3, 5, 7, 10}}, {7, {0, 2, 4, 5, 7, 9, 11}}, {7, {0, 2, 3, 5, 7, 8, 10}},
+                               {7, {0, 2, 3, 5, 7, 9, 10}}, {7, {0, 2, 4, 6, 7, 9, 11}}, {5, {0, 2, 3, 7, 8}}};
+    const int k = (int)clampf(st.set[W_SCALE] * (float)WEST_NSCALE, 0.0f, (float)WEST_NSCALE - 1.0f);
+    const uint8_t *at = k ? SC[k - 1].at : CH[st.chord].at;
+    const int n = k ? SC[k - 1].n : CH[st.chord].n, top = (int)((float)n * (1.0f + 3.0f * st.set[W_RANGE]) + 0.5f);
+    int tries, note = st.root, v;
+    for (tries = 0; tries < 8; tries++) {
+        /* mostly to a near step; now and then home, or anywhere */
+        float c = chance();
+        int to = c < 0.12f ? n * (int)(chance() * (float)(top / n)) : c < 0.27f ? (int)(chance() * (float)(top + 1)) :
+                 st.step + (chance() < 0.5f ? -1 : 1) * (1 + (int)(chance() * 2.6f));
+        to = to < 0 ? -to : to > top ? 2 * top - to : to;
+        to = to < 0 ? 0 : to > top ? top : to;
+        note = st.root + 12 * (to / n) + at[to % n];
+        while (note > WEST_NOTE_HI)
+            note -= 12;
+        for (v = 0; v < NV && !((st.on >> v & 1u) && st.note[v] == note); v++)
+            ;
+        st.step = to;
+        if (v == NV)                     /* (one not sounding already) */
+            break;
+    }
+    return note;
+}
+void west_tick(uint32_t ms)
+{
+    const uint32_t d = ms - st.ms;
+    const float dt = 0.001f * (float)(d > 200u ? 200u : d);
+    const int one = west_voices_now() != VOICES_POLY;
+    float mean, len, vel;
+    int v, best = -1, note;
+    uint32_t who, score = 0;
+    st.ms = ms;
+    if (!self() || !st.going)
+        return;
+    for (v = 0; v < NV; v++)
+        if ((st.mine >> v & 1u) && st.left[v] > 0.0f && (st.left[v] -= dt) <= 0.0f)
+            west_track(v);
+    mean = 40.0f * exp2f(-6.644f * st.set[W_SELF]) * un_pace[NV];
+    st.due -= dt / mean;
+    if (st.due > 0.0f)
+        return;
+    st.due = 0.4f + 1.0f * chance() + (chance() < 0.15f ? 1.0f : 0.0f);
+    if (one) {
+        who = crew();
+        if (st.nheld || (st.on & (unsigned)~st.mine))
+            return;                      /* (a player has it) */
+    } else {
+        for (v = 0; v < NV; v++) {
+            uint32_t s = (st.on >> v & 1u ? 0x40000000u : 0x80000000u) + (st.turn - st.since[v]);
+            if ((!(st.on >> v & 1u) || (st.mine >> v & 1u)) && s > score)
+                score = s, best = v;
+        }
+        if (best < 0)
+            return;
+        who = 1u << best;
+    }
+    note = self_note();
+    vel = 0.35f + 0.65f * chance();
+    len = st.set[W_LENGTH] > 0.98f ? 0.0f : mean * 0.15f * exp2f(4.75f * st.set[W_LENGTH]) * (0.6f + 0.8f * chance());
+    for (v = 0; v < NV; v++)
+        if (who >> v & 1u) {
+            west_note(v, note);
+            west_strike(v, vel);
+            st.mine |= (uint8_t)(1u << v);
+            st.left[v] = len;
+        }
+}
+int west_going(void) { return self() && st.going; }
 
 void west_init(void)
 {
@@ -967,7 +1050,10 @@ void west_init(void)
     for (i = 0; i < NV; i++)
         c_vel[i] = 1.0f;
     c_on = 0u;
-    st.pedal = st.waits = st.nheld = 0;
+    st.pedal = st.waits = st.nheld = st.mine = st.going = 0;
+    st.step = 0;
+    st.seed = rng ^ 0x5DEECE66u;
+    st.seed = st.seed ? st.seed : 1u;
     c_bend = bend = 1.0f;
     stacked = 0.0f;
     notes();
@@ -979,7 +1065,7 @@ int west_fader(int layer, int k)
 {
     int v = layer - WEST_PAGES;
     if (v < 0)
-        return (layer < 3 ? 4 * layer : layer == 3 ? W_DEEP : W_ATTACK) + k;
+        return (layer < 3 ? 4 * layer : layer == 3 ? W_DEEP : layer == 4 ? W_ATTACK : W_SELF) + k;
     return v < NV ? W_VOICE + 4 * v + k : W_OWN + WEST_NOWN * (v - NV) + k;
 }
 float west_detent(int s, float x)
@@ -997,7 +1083,7 @@ static void lean(int s)
 }
 void west_set(int s, float x)
 {
-    const int was = west_voices_now();
+    const int was = west_voices_now(), played = self();
     if (s >= 0 && s < W_NSET)
         st.set[s] = clampf(x, 0.0f, 1.0f);
     lean(s);
@@ -1005,6 +1091,19 @@ void west_set(int s, float x)
         st.nheld = 0;                    /* (a key held through it still lets its note go: west_key_up) */
     if (s == W_VOICES || s == W_DETUNE)
         notes();
+    if (s == W_SELF && self() != played) {
+        int v;
+        st.seed ^= st.ms << 7 | 1u;      /* (never the same evening twice) */
+        st.seed = st.seed ? st.seed : 1u;
+        for (v = 0; v < NV; v++) {
+            if (!self() && st.set[W_KEYS] >= 0.5f && (st.mine >> v & 1u))
+                west_track(v);           /* (a drone's notes stay) */
+            st.left[v] = 0.0f;
+        }
+        st.mine = self() ? st.on : 0;
+        st.going = self() != 0;
+        st.due = 0.2f;
+    }
 }
 void west_lean(int s, float by)
 {
@@ -1023,6 +1122,7 @@ void west_track(int v)
     }
     st.since[v] = ++st.turn;             /* (the one silent longest is the next a key takes) */
     c_on = st.on &= (uint8_t)~(1u << v);
+    st.mine &= (uint8_t)~(1u << v);
     if (!st.on)
         st.nheld = 0;
 }
@@ -1033,22 +1133,30 @@ void west_strike(int v, float vel)
     c_vel[v] = clampf(vel, 0.0f, 1.0f);
     c_hit[v] = c_hit[v] + 1u;
     st.waits &= (uint8_t)~(1u << v);
+    st.mine &= (uint8_t)~(1u << v);
     c_on = st.on |= (uint8_t)(1u << v);
 }
 int west_voice_on(int v) { return (st.on >> v) & 1; }
-void west_play(void)
+void west_go(int on)
 {
     int v;
-    if (st.on) {
-        st.kept = st.on;
-        st.on = st.nheld = 0;
-    } else {
-        for (v = 0; v < NV; v++)
-            if (st.kept >> v & 1u)
-                west_strike(v, 1.0f);
+    if (!on) {
+        if (self())
+            st.kept = st.going || st.on ? st.on & (uint8_t)~st.mine : st.kept;   /* (its own notes are not remembered) */
+        else if (st.on)
+            st.kept = st.on;
+        c_on = st.on = st.nheld = st.mine = st.going = 0;
+        return;
     }
-    c_on = st.on;
+    st.going = self() != 0;
+    st.due = 0.0f;
+    if (!st.kept && !self())
+        st.kept = 0x0F;
+    for (v = 0; v < NV; v++)
+        if (st.kept >> v & 1u)
+            west_strike(v, 1.0f);
 }
+void west_play(void) { west_go(!st.on && !west_going()); }
 void west_chord(int c)
 {
     if (c >= 0 && c < WEST_NCHORD) {
@@ -1117,6 +1225,10 @@ void west_plain(void)
     west_set(W_GLIDE, 0.0f);
     west_set(W_VOICES, 0.0f);
     west_set(W_DETUNE, 0.35f);
+    west_set(W_SELF, 0.0f);
+    west_set(W_RANGE, 0.33f);
+    west_set(W_LENGTH, 0.7f);
+    west_set(W_SCALE, 0.0f);
 }
 void west_patch(int i)
 {
@@ -1139,10 +1251,10 @@ int west_patch_now(void) { return st.patch; }
 const char *west_patch_name(int i) { return i >= 0 && i < WEST_NPATCH ? PATCH[i].name : "?"; }
 
 /* a sound: which layout, how many settings, each of them in 32768ths (low byte first), then the small numbers */
-#define SOUND 4
-#define NO_FILTERS 1                     /* the first kind had none, the third brought page 5, the fourth GLIDE and on */
-static const uint8_t SOUND_NSET[SOUND + 1] = {0, 83, 83, 89, W_NSET};
-_Static_assert(W_NSET == 92 && W_ATTACK == 83 && W_GLIDE == 89 && WEST_SOUND == 2 + 2 * W_NSET + 17, "a new layout: a new SOUND");
+#define SOUND 5
+#define NO_FILTERS 1                     /* the first kind had none, the third brought page 5, the fourth GLIDE and on, the fifth SELF */
+static const uint8_t SOUND_NSET[SOUND + 1] = {0, 83, 83, 89, 92, W_NSET};
+_Static_assert(W_NSET == 96 && W_ATTACK == 83 && W_GLIDE == 89 && W_SELF == 92 && WEST_SOUND == 2 + 2 * W_NSET + 17, "a new layout: a new SOUND");
 uint32_t west_keep(uint8_t *b)
 {
     int i;
@@ -1156,7 +1268,7 @@ uint32_t west_keep(uint8_t *b)
     *b++ = (uint8_t)st.chord;
     *b++ = (uint8_t)st.root;
     *b++ = (uint8_t)st.wave;
-    *b++ = st.on ? st.on : st.kept;
+    *b++ = self() && west_going() ? st.on & (uint8_t)~st.mine : st.on ? st.on : st.kept;
     for (i = 0; i < NV; i++)
         *b++ = (uint8_t)(st.own_wave[i] + 1);
     for (i = 0; i < NV; i++)
@@ -1169,6 +1281,8 @@ uint32_t west_keep(uint8_t *b)
 int west_bring(const uint8_t *b, uint32_t n)
 {
     const uint8_t *t;
+    const int sounding = st.on || west_going();
+    const uint8_t was = st.mine;
     int i, ns, filters;
     if (n < 2 || b[0] < 1 || b[0] > SOUND)
         return 0;
@@ -1185,12 +1299,17 @@ int west_bring(const uint8_t *b, uint32_t n)
     st.root = t[1];
     st.wave = t[2];
     st.filter = filters ? t[12] : 0;
-    st.kept = t[3] & 0x0F ? t[3] & 0x0F : 0x0F;
+    st.kept = t[3] & 0x0F ? t[3] & 0x0F : self() ? 0 : 0x0F;
+    st.going = self() && sounding;
     for (i = 0; i < NV; i++) {
         st.own_wave[i] = t[4 + i] <= WEST_NWAVE ? t[4 + i] - 1 : -1;
         st.note[i] = t[8 + i] > WEST_NOTE_LO && t[8 + i] <= WEST_NOTE_HI + 1 ? t[8 + i] - 1 : -1;
         st.own_filter[i] = filters && t[13 + i] <= WEST_NFILTER ? t[13 + i] - 1 : -1;
     }
+    for (i = 0; i < NV; i++)             /* (SELF's notes don't hang on in a synth) */
+        if (!self() && st.set[W_KEYS] >= 0.5f && (was >> i & 1u) && (st.on >> i & 1u))
+            west_track(i);
+    st.mine = self() ? st.on & (uint8_t)~st.kept : 0;
     kinds();
     notes();
     return 1;

@@ -22,7 +22,7 @@
 
 #define WEST_NV 4                        /* voices */
 #define WEST_BLOCK 256u                  /* west_render's frames are a multiple of this (48 kHz: 5.3 ms) */
-#define WEST_PAGES 5
+#define WEST_PAGES 6
 #define WEST_LAYERS (WEST_PAGES + 2 * WEST_NV)   /* four faders each: the pages, each voice's own, each voice's timbre */
 #define WEST_NCHORD 4
 #define WEST_NWAVE 4
@@ -46,6 +46,7 @@ enum {
     W_ATTACK, W_DECAY, W_SUSTAIN, W_RELEASE,                /* page 5, PLAY */
     W_VELOCITY, W_KEYS,
     W_GLIDE, W_VOICES, W_DETUNE,
+    W_SELF, W_RANGE, W_LENGTH, W_SCALE,         /* page 6, SELF: it plays by itself */
     W_NSET
 };
 /* MORPH     the waveform on towards the next ones: sine, triangle, square, saw, round again
@@ -62,7 +63,12 @@ enum {
  * GLIDE     how slowly a sounding voice slides to a new note: 0 as quick as its ATTACK lets it, 1 in seconds
  * VOICES    what a key plays, in thirds: POLY a voice of its own; MONO always voice 1, sliding between keys held together,
  *           and back; UNISON the same with all four on one note
- * DETUNE    how far apart UNISON's four are: to 35 cents each way */
+ * DETUNE    how far apart UNISON's four are: to 35 cents each way
+ * SELF      how often it strikes a note of its own choosing: 0 never, then every 40 s or so, to 0.4 s at the top
+ * RANGE     how far up from the root it goes: one octave to four
+ * LENGTH    how long such a note stays, to the time between them: from a seventh to four; at the top till its voice is wanted
+ * SCALE     what it chooses from, in eighths: the CHORD, or a scale on the root (WEST_NSCALE) */
+#define WEST_NSCALE 8                    /* CHORD, PENTATONIC, MINOR PENTATONIC, MAJOR, MINOR, DORIAN, LYDIAN, HIRAJOSHI */
 enum { VOICES_POLY, VOICES_MONO, VOICES_UNISON };
 /* a voice's own timbre: how far from the unit's it is, 0.5 not at all, 0 and 1 all the way down and up */
 enum { T_FOLD, T_FM, T_CUTOFF, T_RESONANCE, T_SYMMETRY, T_MORPH, T_FEEDBACK, T_CROSS, T_DRIVE, T_FINE, T_FOLDMOVE, T_GATE };
@@ -85,6 +91,10 @@ void west_track(int v);                  /* voice v on (it swells in, at full ve
 void west_strike(int v, float vel);      /* voice v on, its envelope from the start again; vel 0..1 */
 int west_voice_on(int v);
 void west_play(void);                    /* everything off (remembered), or back on (at first: all four) */
+void west_go(int on);                    /* the same, but which */
+int west_going(void);                    /* is it playing by itself? (SELF up, and not stopped by PLAY) */
+void west_tick(uint32_t ms);             /* each turn of the main loop, the time: SELF's notes. A voice put on by hand or by a
+                                          * key is left alone; those sounding when SELF is raised are its own */
 void west_chord(int c);                  /* 0 FIFTHS, 1 MINOR, 2 HARMONIC, 3 SUS */
 int west_chord_now(void);
 void west_root(int d);                   /* the root up (+) or down (-) d semitones */
@@ -97,7 +107,7 @@ void west_key_up(int note);              /* a key let go: nothing unless KEYS is
 void west_bend(float x);                 /* every voice's pitch, -1..1: two semitones each way */
 int west_voices_now(void);               /* VOICES_ */
 void west_pedal(int down);               /* down: keys let go sound on until it is up */
-void west_plain(void);                   /* the filter LOW, the envelope a drone's swell, KEYS down, POLY: what patches leave alone */
+void west_plain(void);                   /* the filter LOW, the envelope a drone's swell, KEYS down, POLY, SELF off: what patches leave alone */
 int west_root_now(void);                 /* its MIDI note */
 void west_wave(int w);                   /* the voices' waveform, WAVE_ */
 int west_wave_now(void);
@@ -116,7 +126,7 @@ const char *west_patch_name(int i);
 
 /* the whole sound, to keep and to bring back: every setting, the chord, root, waveforms, filters and notes (not leans). Brought
  * back, the voices sounding stay on; with none, PLAY starts the ones that were */
-#define WEST_SOUND 203u
+#define WEST_SOUND 211u
 uint32_t west_keep(uint8_t *b);          /* its length, WEST_SOUND */
 int west_bring(const uint8_t *b, uint32_t n);   /* 0: not a sound of ours, nothing changed */
 

@@ -42,6 +42,7 @@ typedef struct {
     int held;
     int motion, loop_n, loop_at, layers;                   /* the loop: its length, where it is, what is laid over it */
     int learn;                                             /* the binding waiting for a knob or pad, -1 none */
+    int taken;                                             /* the right stick is the scenes' */
     int chosen;                                            /* the unit KEYS_ONE plays */
     float out[2][2];                                       /* what the sticks and the loop do now, for the screen */
 } Play;

@@ -42,7 +42,7 @@ Only the front panel is used. The bottom line of each page says what its buttons
 | X / B | up / down. On every SP-1 at once each moves from where it was, so they stay different |
 | A | the edit page |
 | START | the chosen SP-1s off, or back on. F1+START: drone or synth |
-| MENU | sounds, macros, setup, drone or synth, keys off, update, quit |
+| MENU | sounds, scenes, macros, setup, drone or synth, play by itself, keys off, update, quit |
 
 The red mark on a fader is where the sticks have it; the white cap is where it is set.
 
@@ -70,6 +70,29 @@ MORPH, SYMMETRY, FEEDBACK, CROSS, DRIVE, filter and note.
 - **Reset** empties an SP-1's four slots and puts it back to the first patch. (On the SP-1: FUNCTION and PLAY, held 4 s.)
 
 Whatever would lose a sound asks for the same button twice.
+
+## Scenes, and gliding between them
+
+![The scenes](docs/scenes.png)
+
+A scene is every connected SP-1 as it is now: its sound, its notes, which voices are on, whether it plays by itself. There
+are eight (MENU, SCENES). **Y** keeps what plays now in one, **A** goes to one from wherever you are, and **X and B** choose how long that
+takes: at once, 5 seconds to 10 minutes, or BY HAND.
+
+- **The right stick**, while that page is open, moves you along the way or back again, faster the further it is pushed. BY HAND, only
+  the stick does. With the page closed the glide goes on and the stick is itself again.
+- Everything with a fader glides, in steps too fine to hear one by one. What can't glide (the chord, the root, the waveform, the
+  notes) changes over once on the way, on each SP-1 at another moment.
+- **What you touch on the way is yours**: a setting moved on an SP-1 or here stays where you put it, and the rest goes on.
+- The volumes are left as they are, and so is an SP-1 the scene has nothing for. The sticks, macros and loops go on on top.
+
+## By itself
+
+MENU, `PLAY BY ITSELF`, for every SP-1 or the one chosen: each picks notes of its own, never in step with the others. Their front
+page then says SELF, and START stops them and starts them again. On the edit page, SELF is how often, RANGE how high above the root, LENGTH how
+long each note stays, SCALE what they choose from (the chord, or a scale). PLAY gives those notes their envelope. You can play the keyboard over it:
+the keys take the voices they need. A sound that doesn't itself play by itself leaves an SP-1 that does at it. It goes on without the
+Brick, and can be kept in a slot. It needs SP-1 firmware 0.3.0.
 
 ## A movement, looped, and more on top
 

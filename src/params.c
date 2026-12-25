@@ -28,7 +28,9 @@ const Param param[NPARAM] = {
     {"RELEASE", CC_RELEASE, K_TIME, U},   {"VELOCITY", CC_VELOCITY, K_LEVEL, U},
     {"KEYS", CC_KEYS, K_KEYS, U},         {"VOICES", CC_VOICES, K_VOICES, U},
     {"GLIDE", CC_GLIDE, K_LEVEL, U},      {"DETUNE", CC_DETUNE, K_LEVEL, U},
-    {"PLAY", CC_KEYS, K_PLAY, U},
+    {"PLAY", CC_KEYS, K_PLAY, U},         {"SELF", CC_SELF, K_SELF, U},
+    {"RANGE", CC_RANGE, K_LEVEL, U},      {"LENGTH", CC_LENGTH, K_LENGTH, U},
+    {"SCALE", CC_SCALE, K_SCALE, U},
 };
 const char *const patch_name[8] = {"SINE", "FOLD", "HOLLOW", "REED", "GLASS", "BRASS", "TIDAL", "GROWL"};
 const uint8_t how_cc[NHOW] = {CC_ATTACK, CC_DECAY, CC_SUSTAIN, CC_RELEASE, CC_VELOCITY, CC_GLIDE, CC_VOICES, CC_KEYS};
@@ -45,6 +47,7 @@ const How how[NPLAY] = {          /* (a time: 4 ms at 0, twice as long every 11)
 static const char *const RATIO[8] = {"1/2", "1", "3/2", "2", "5/2", "3", "4", "5"};
 static const char *const WAVE[4] = {"SINE", "TRIANGLE", "SQUARE", "SAW"};
 static const char *const FILTER[8] = {"LOW", "SOFT LOW", "BAND", "WIDE BAND", "SOFT HIGH", "HIGH", "NOTCH", "PHASE"};
+static const char *const SCALE[8] = {"THE CHORD", "PENTATONIC", "MINOR PENTA", "MAJOR", "MINOR", "DORIAN", "LYDIAN", "HIRAJOSHI"};
 static const char *const CHORD[4] = {"FIFTHS", "MINOR", "HARMONIC", "SUS"};
 
 int param_at(int p, int col, int *bank, int *cc)
@@ -92,6 +95,7 @@ void param_play(int u, int k)
 
 static int clip(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 static int voices(int v) { return v < 43 ? 0 : v < 85 ? 1 : 2; }
+static int scale(int v) { return v * 8 / 127 > 7 ? 7 : v * 8 / 127; }
 static int octave(int v) { return v < 43 ? 0 : v < 85 ? 1 : 2; }
 
 void param_step(int u, int p, int col, int d, int big)
@@ -110,6 +114,7 @@ void param_step(int u, int p, int col, int d, int big)
     case K_KEYS: v = d > 0 ? 127 : 0; break;
     case K_VOICES: v = clip(voices(v) + d, 0, 2) * 64; v = v > 127 ? 127 : v; break;
     case K_CHORD: v = (v + d + 4) % 4; break;
+    case K_SCALE: v = (scale(v) + d + 8) % 8 * 16 + 8; break;
     case K_ROOT: v = clip(v + d, 26, 62); break;
     case K_ON: v = d > 0 ? 127 : 0; break;
     case K_RATIO: v = clip(v / 16 + d, 0, 7) * 16 + 8; break;
@@ -139,7 +144,8 @@ void param_plain(int u, int p, int col)
     switch (param[p].kind) {
     case K_SOUND: case K_CHORD: case K_WAVE: case K_FILTER: case K_NOTE: break;
     case K_ON: return;
-    case K_KEYS: case K_VOICES: break;
+    case K_KEYS: case K_VOICES: case K_SELF: case K_SCALE: break;
+    case K_LENGTH: v = 89; break;
     case K_TIME: v = p == PR_RELEASE ? 107 : 96; break;
     case K_ROOT: v = 38; break;
     case K_RATIO: v = 24; break;
@@ -148,6 +154,8 @@ void param_plain(int u, int p, int col)
         v = col && param[p].kind == K_TIMBRE ? 64 : p == PR_CUTOFF ? 127 : p == PR_GATE ? 64 : 0;
         if (p == PR_LEVEL)
             v = 95;
+        if (p == PR_RANGE)
+            v = 42;
         if (p == PR_DETUNE)
             v = 44;
         if (p == PR_SUSTAIN || p == PR_VELOCITY)
@@ -183,6 +191,18 @@ void param_value_text(int p, int col, int v, char *out, int n)
             snprintf(out, (size_t)n, "%.1f s", (double)s);
         break;
     }
+    case K_SELF: {                /* a note every so often */
+        float s = 42.0f * exp2f(-6.644f * (float)v / 127.0f);
+        if (!v)
+            snprintf(out, (size_t)n, "OFF");
+        else if (s >= 1.0f)
+            snprintf(out, (size_t)n, s >= 9.95f ? "%.0f s APART" : "%.1f s APART", (double)s);
+        else
+            snprintf(out, (size_t)n, "%.1f A SECOND", (double)(1.0f / s));
+        break;
+    }
+    case K_LENGTH: v > 124 ? snprintf(out, (size_t)n, "THEY STAY") : snprintf(out, (size_t)n, "%d", v); break;
+    case K_SCALE: snprintf(out, (size_t)n, "%s", SCALE[scale(v)]); break;
     case K_CHORD: snprintf(out, (size_t)n, "%s", CHORD[v & 3]); break;
     case K_ROOT: note_text(v, out, n); break;
     case K_ON: snprintf(out, (size_t)n, v >= 64 ? "ON" : "OFF"); break;

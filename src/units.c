@@ -60,7 +60,8 @@ static void cc_out(int u, int ch, int cc, int v)
     io.send(unit[u].port, m, 3);
 }
 
-int units_newer(int cc) { return cc == CC_FILTER || cc == CC_GLIDE || cc == CC_DETUNE || (cc >= CC_SUSTAIN && cc <= CC_VOICES); }
+int units_newer(int cc) { return cc == CC_FILTER || cc == CC_GLIDE || cc == CC_DETUNE || (cc >= CC_SUSTAIN && cc <= CC_GOING) || cc == CC_SELF || cc == CC_RANGE || cc >= CC_LENGTH; }
+void (*units_hand)(int u, int bank, int cc);
 void units_set(int u, int bank, int cc, int v)
 {
     if (!units_here(u) || v < 0 || v > 127 || unit[u].val[bank][cc] == v || (units_newer(cc) && unit[u].val[bank][cc] < 0))
@@ -71,6 +72,8 @@ void units_set(int u, int bank, int cc, int v)
             unit[u].val[k][CC_NOTE] = 0;
     unit[u].asked = now_ms;
     cc_out(u, bank ? 9 + bank : 0, cc, v);
+    if (units_hand)
+        units_hand(u, bank, cc);
 }
 
 void units_lean(int u, int bank, int cc, float by)
@@ -200,7 +203,8 @@ static void message(int k, uint8_t st, uint8_t a, uint8_t b)
         }
         if (bank < 0)
             return;
-        if (u->val[bank][a] != b && now_ms > u->settled && now_ms - u->asked > 300) {
+        /* (the notes it plays by itself are nobody's hand) */
+        if (u->val[bank][a] != b && a != CC_NOTE && (a < CC_GOING || a >= CC_ON + NVOICE) && now_ms > u->settled && now_ms - u->asked > 300) {
             u->touched = now_ms;
             u->touched_bank = bank;
             u->touched_cc = a;

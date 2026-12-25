@@ -7,7 +7,7 @@
 ZIG     ?= $(shell command -v zig 2>/dev/null || echo python3 -m ziglang)
 ZT      := aarch64-linux-gnu.2.28
 CC      ?= cc
-CORE    := src/units.c src/params.c src/play.c src/sounds.c src/app.c src/ui.c lib/brickio/padnav.c
+CORE    := src/units.c src/params.c src/play.c src/sounds.c src/scenes.c src/app.c src/ui.c lib/brickio/padnav.c
 SRC     := src/main.c src/brick_input.c src/update.c lib/brickio/midi.c lib/brickio/appupdate.c lib/brickio/https.c $(CORE)
 VERSION ?= $(shell sed -n 's/^\#define QUARTET_VERSION "\([^"]*\)".*/\1/p' src/update.h)
 HDR     := $(wildcard src/*.h lib/brickio/*.h)
@@ -59,7 +59,7 @@ build/sp1_0.so: test/sp1.c $(wildcard $(Q)/*/*)
 	for i in 1 2 3 4; do cp $@ build/sp1_$$i.so; done
 build/app_test: test/app_test.c $(CORE) $(HDR)
 	@mkdir -p build
-	$(CC) -g -fsanitize=address,undefined $(CFLAGS) -o $@ test/app_test.c $(CORE) -lm -ldl
+	$(CC) -g -fsanitize=address,undefined $(CFLAGS) -Wno-misleading-indentation -o $@ test/app_test.c $(CORE) -lm -ldl
 
 # the update, installed over an older folder from a stand-in for GitHub
 UPDATER := lib/brickio/https.c lib/brickio/appupdate.c src/update.c test/main_update.c

@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "params.h"
+#include "scenes.h"
 
 Play play;
 void (*play_chord)(void);
@@ -151,8 +152,10 @@ static void now_hand(Hand *h)
     h->layout = play.layout;
     h->pair[0] = play.pair[0];
     h->pair[1] = play.pair[1];
+    if (play.taken)
+        blocked[1] = 1;
     for (s = 0; s < 2; s++) {
-        if (blocked[s] && hypotf(play.stick[s][0], play.stick[s][1]) < 0.08f)
+        if (blocked[s] && !(s && play.taken) && hypotf(play.stick[s][0], play.stick[s][1]) < 0.08f)
             blocked[s] = 0;
         for (i = 0; i < 2; i++)
             h->v[s][i] = blocked[s] ? 0.0f : play.stick[s][i] * (s == 0 && play.layout >= L_PLACE ? 1.0f : r);
@@ -328,7 +331,7 @@ void play_tick(void)
                 }
                 is[u][b][i] = fabsf(d) < 1.0f / 8192.0f ? to : is[u][b][i] + c * d;
                 if (cc_leans(b, i + 12))
-                    units_lean(u, b, i + 12, is[u][b][i]);
+                    units_lean(u, b, i + 12, is[u][b][i] + scenes_between(u, b, i + 12));
             }
 }
 
@@ -341,11 +344,19 @@ void play_onoff(int only)
     int u, v, any = 0;
     for (u = 0; u < NU; u++)
         for (v = 0; v < NVOICE; v++)
-            any |= (only < 0 || only == u) && units_get(u, 0, CC_ON + v) >= 64;
+            any |= (only < 0 || only == u) && (units_get(u, 0, CC_ON + v) >= 64 || units_get(u, 0, CC_GOING) >= 64);
     for (u = 0; u < NU; u++) {
         int m = 0;
         if ((only >= 0 && only != u) || !units_here(u))
             continue;
+        if (units_get(u, 0, CC_SELF) > 0) {               /* (it knows which voices were its own) */
+            units_set(u, 0, CC_GOING, any ? 0 : 127);
+            for (v = 0; v < NVOICE && any; v++) {
+                units_set(u, 0, CC_ON + v, 0);
+                voice[u][v].key = -1;
+            }
+            continue;
+        }
         for (v = 0; v < NVOICE; v++)
             m |= (units_get(u, 0, CC_ON + v) >= 64) << v;
         if (any)
@@ -360,7 +371,7 @@ void play_onoff(int only)
 
 /* ---- keys: shared among the units' voices */
 
-static void sound(int u, int v, int note, int vel)
+static void strike(int u, int v, int note, int vel)
 {
     voice[u][v].waits = voice[u][v].owed = 0;
     voice[u][v].note = voice[u][v].key = note;
@@ -445,7 +456,7 @@ static void give(unsigned units, int note, int vel)
     if (bu >= 0 && single(bu))
         one_down(bu, note, vel);
     else if (bu >= 0)
-        sound(bu, bv, note, vel);
+        strike(bu, bv, note, vel);
 }
 
 /* the units the keys are for: those played as synths, so that the others drone on underneath; if none is, all */
@@ -483,7 +494,7 @@ static void key_down(int note, int vel)
                 if (stays(u) && (sus < 0 || sus > 2))
                     quiet(u, v);
                 else
-                    sound(u, v, note, vel);
+                    strike(u, v, note, vel);
                 was = 1;
             }
     }

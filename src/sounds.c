@@ -8,13 +8,12 @@
 #include <string.h>
 #include <unistd.h>
 #include "params.h"
+#include "scenes.h"
 
 Sound sound[MAXSOUND];
 int nsound;
 static char dir[400];
 
-typedef struct { uint8_t bank, cc, val; } Set;
-#define MAXSET 120
 typedef struct { Set s[MAXSET]; int n, at; } Wait;
 typedef struct { uint32_t id; char name[NAMELEN]; int patch; } Label;
 static Wait wait_[NU];              /* what is still to be sent */
@@ -24,7 +23,8 @@ static struct { uint32_t id; int slot; char name[NAMELEN]; } slotname[NSLOTNAME]
 static int nslotname;
 
 /* everything a sound is, in the order it must go: the chord first (it takes the voices' notes back) */
-static int keys(Set *k)
+static const uint8_t self_cc[4] = {CC_SCALE, CC_RANGE, CC_LENGTH, CC_SELF};    /* (it begins with the last) */
+int sounds_keys(Set *k)
 {
     static const uint8_t U[] = {CC_CHORD, CC_ROOT, CC_WAVE, CC_FILTER},
                          T[] = {CC_FOLD, CC_FM, CC_CUTOFF, CC_RESONANCE, CC_SYMMETRY, CC_WAVE, CC_NOTE, CC_FILTER};
@@ -36,6 +36,7 @@ static int keys(Set *k)
     for (i = 0; i < NHOW; i++) ADD(0, how_cc[i]);
     ADD(0, CC_DETUNE);
     for (i = CC_LEVEL; i < CC_LEVEL + 16; i++) ADD(0, i);
+    for (i = 0; i < 4; i++) ADD(0, self_cc[i]);
     for (b = 1; b < BANKS; b++) {
         for (i = 0; i < 8; i++) ADD(b, T[i]);
         for (i = CC_MORPH; i <= CC_GATE; i++) ADD(b, i);
@@ -154,12 +155,15 @@ static void played(Wait *w, int u)
             put_in(w, 0, how_cc[k], units_get(u, 0, how_cc[k]), drone);
         else
             put_in(w, 0, how_cc[k], how[PLAY_DRONE].set[k], 0);
+    if (has(w, 0, CC_SELF) <= 0)          /* one that doesn't play by itself leaves an SP-1 that does at it */
+        for (k = 0; k < 4; k++)
+            put_in(w, 0, self_cc[k], units_get(u, 0, self_cc[k]) < 0 ? 0 : units_get(u, 0, self_cc[k]), 1);
     if (!synth && was >= 64)
         for (k = 0; k < NVOICE; k++)      /* silent till it is played */
             put_in(w, 0, CC_ON + k, 0, 1);
 }
 
-static void call(int u, const char *name)
+void sounds_call(int u, const char *name)
 {
     label[u].id = unit[u].id;
     label[u].patch = units_get(u, 0, CC_PATCH);
@@ -183,7 +187,8 @@ int sounds_play(int i, int sel)
         put_in(w, 0, CC_DETUNE, 44, 0);
         played(w, u);
         w->at = 0;
-        call(u, sound[i].name);
+        sounds_call(u, sound[i].name);
+        scenes_drop(u);
         ok = 1;
     }
     return ok;
@@ -212,7 +217,7 @@ int sounds_store(int i, int sel)
 {
     char nm[NAMELEN], p[460], t[470];
     Set k[MAXSET];
-    int u, j, n = keys(k), parts = 0, ok;
+    int u, j, n = sounds_keys(k), parts = 0, ok;
     FILE *f;
     for (u = 0; u < NU; u++)
         if ((!sel || sel == u + 1) && units_here(u))
@@ -253,7 +258,7 @@ int sounds_store(int i, int sel)
     sound[i].parts = parts;
     for (u = 0; u < NU; u++)
         if ((!sel || sel == u + 1) && units_here(u))
-            call(u, nm);
+            sounds_call(u, nm);
     return i;
 }
 
@@ -285,6 +290,10 @@ static int plain(int how_, int bank, int cc)
     for (i = 0; i < NHOW; i++)
         if (how_cc[i] == cc)
             return how[how_].set[i];
+    if (cc == CC_SELF || cc == CC_SCALE)
+        return 0;
+    if (cc == CC_RANGE || cc == CC_LENGTH)
+        return cc == CC_RANGE ? 42 : 89;
     if (cc >= CC_LEVEL)
         return (cc - CC_LEVEL) % 4 == 0 ? 95 : (cc - CC_LEVEL) % 4 == 1 ? 24 : (cc - CC_LEVEL) % 4 == 2 ? 64 : PAN[(cc - CC_LEVEL) / 4];
     return cc == CC_CUTOFF ? 127 : cc == CC_GATE ? 64 : cc == CC_DETUNE || cc == CC_PACE ? 44 : cc == CC_DRIFT ? 15 : 0;
@@ -293,7 +302,7 @@ void sounds_starters(void)
 {
     char p[460];
     Set k[MAXSET];
-    const int n = keys(k);
+    const int n = sounds_keys(k);
     unsigned s;
     int j, i;
     for (s = 0; s < sizeof START / sizeof START[0]; s++) {
@@ -305,7 +314,7 @@ void sounds_starters(void)
         for (j = 0; j < n; j++) {
             int v = plain(START[s].how, k[j].bank, k[j].cc);
             /* (LEVEL and RATIO are every voice's; a 0 at the end is no setting) */
-            const int cc = k[j].cc >= CC_LEVEL ? CC_LEVEL + (k[j].cc - CC_LEVEL) % 4 : k[j].cc;
+            const int cc = k[j].cc >= CC_LEVEL && k[j].cc < CC_LENGTH ? CC_LEVEL + (k[j].cc - CC_LEVEL) % 4 : k[j].cc;
             for (i = 0; i < 11 && !k[j].bank; i++)
                 if (START[s].set[i][0] == cc && cc)
                     v = START[s].set[i][1];

@@ -9,9 +9,10 @@
 #define CC_DEEP 12                       /* 12..18: MORPH, FEEDBACK, CROSS, DRIVE, FINE, FOLDMOVE, GATE */
 #define CC_PAGES 20                      /* 20..31: pages 1 to 3, fader by fader */
 /* page 5 and what goes with it: ATTACK, DECAY, SUSTAIN, RELEASE where MIDI has them, near enough; VELOCITY, KEYS; GLIDE and
- * DETUNE where it has those, VOICES */
-static const uint8_t PLAY_CC[W_NSET - W_ATTACK] = {73, 75, 70, 72, 76, 77, 5, 78, 94};
+ * DETUNE where it has those, VOICES; page 6, SELF, RANGE, LENGTH, SCALE */
+static const uint8_t PLAY_CC[W_NSET - W_ATTACK] = {73, 75, 70, 72, 76, 77, 5, 78, 94, 3, 9, 118, 119};
 #define CC_PEDAL 64                      /* to the unit only */
+#define CC_GOING 79                      /* playing by itself; sent to a unit with SELF up: PLAY's on and off */
 #define CC_VOICE_ON 80                   /* 80..83 */
 #define CC_FILTER 84
 #define CC_WAVE 85
@@ -33,7 +34,7 @@ static const uint8_t PLAY_CC[W_NSET - W_ATTACK] = {73, 75, 70, 72, 76, 77, 5, 78
 #define LEAN_VOICE_CH 6                  /* 6..9: leans on voice 1's timbre, voice 2's ... */
 #define VOICE_CH 10                      /* 10..13: voice 1's timbre, voice 2's ... */
 
-enum { S_PATCH, S_KEPT, S_WAVE, S_CHORD, S_ROOT, S_VOLUME, S_ON, S_FILTER = S_ON + WEST_NV, S_VWAVE, S_VFILTER = S_VWAVE + WEST_NV,
+enum { S_PATCH, S_KEPT, S_WAVE, S_CHORD, S_ROOT, S_VOLUME, S_GOING, S_ON, S_FILTER = S_ON + WEST_NV, S_VWAVE, S_VFILTER = S_VWAVE + WEST_NV,
        S_NOTE = S_VFILTER + WEST_NV, S_SET = S_NOTE + WEST_NV };
 _Static_assert(W_VOICE == 12 && W_OWN == 28, "the CC numbers follow west.h's settings");
 #define NS (S_SET + W_NSET)
@@ -55,7 +56,7 @@ static uint8_t coarse[W_NSET];           /* the leans' high halves */
 /* where a number goes: its channel and its CC */
 static int cc_of(int s)
 {
-    static const uint8_t ONE[S_ON] = {CC_PATCH, CC_KEPT, CC_WAVE, CC_CHORD, CC_ROOT, CC_VOLUME};
+    static const uint8_t ONE[S_ON] = {CC_PATCH, CC_KEPT, CC_WAVE, CC_CHORD, CC_ROOT, CC_VOLUME, CC_GOING};
     if (s < S_ON)
         return ONE[s];
     if (s < S_FILTER)
@@ -96,6 +97,7 @@ static int value_of(int s)
     case S_WAVE: return west_wave_now();
     case S_CHORD: return west_chord_now();
     case S_ROOT: return west_root_now();
+    case S_GOING: return west_going() ? 127 : 0;
     case S_VOLUME: return (io->volume(-1) * 127 + 10) / 20;
     default: break;
     }
@@ -138,16 +140,14 @@ void link_init(const struct link_io *i, uint32_t u)
 
 static void control(int ch, int cc, int val)
 {
-    int s, k;
+    int s;
     if (ch == 0 && cc == CC_PEDAL) {
         west_pedal(val >= 64);
         return;
     }
     if (ch == 0 && cc == CC_ALL_OFF) {
         west_pedal(0);
-        for (k = 0; k < WEST_NV; k++)
-            if (west_voice_on(k))
-                west_track(k);
+        west_go(0);
         return;
     }
     for (s = 0; s < NS && (cc_of(s) != cc || ch_of(s) != ch); s++)
@@ -166,6 +166,9 @@ static void control(int ch, int cc, int val)
         west_root(val - west_root_now());
     } else if (s == S_VOLUME) {
         (void)io->volume((val * 20 + 63) / 127);
+    } else if (s == S_GOING) {
+        if ((val >= 64) != west_going() && west_get(W_SELF) >= 0.005f)
+            west_go(val >= 64);
     } else if (s == S_FILTER) {
         west_filter(val);
     } else if (s < S_FILTER) {

@@ -57,7 +57,7 @@ void sp1_rx(const uint8_t *b, int n)      /* one whole message, as a USB host's 
         link_packet(p);
     }
 }
-void sp1_run(uint32_t ms) { link_run(ms); }
+void sp1_run(uint32_t ms) { west_tick(ms); link_run(ms); }
 void sp1_audio(float *l, float *r, int n) { west_render(l, r, (uint32_t)n); }
 void sp1_fader(int s, float v) { west_set(s, v); }
 float sp1_get(int s) { return west_get(s); }

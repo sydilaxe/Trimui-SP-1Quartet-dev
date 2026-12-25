@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "padnav.h"
+#include "scenes.h"
 
 App app;
 static PadNav nav;
@@ -21,10 +22,11 @@ const uint8_t main_item[NMAIN][2] = {{PR_SOUND, 0}, {PR_PLAY, 0}, {PR_CHORD, 0},
 const uint8_t deep_row[NDEEP] = {PR_WAVE, PR_MORPH, PR_FOLD, PR_SYMMETRY, PR_FOLDMOVE, PR_FM, PR_FINE, PR_FEEDBACK, PR_CROSS,
                                  PR_FILTER, PR_CUTOFF, PR_RESONANCE, PR_DRIVE, PR_GATE,
                                  PR_PLAY, PR_ATTACK, PR_DECAY, PR_SUSTAIN, PR_RELEASE, PR_VELOCITY, PR_KEYS, PR_VOICES, PR_GLIDE, PR_DETUNE,
+                                 PR_SELF, PR_RANGE, PR_LENGTH, PR_SCALE,
                                  PR_ON, PR_NOTE, PR_OCTAVE, PR_RATIO, PR_LEVEL, PR_PAN,
                                  PR_SLOPES, PR_PACE, PR_DRIFT, PR_EBB, PR_PINGS, PR_LOWCUT, PR_HIGHCUT,
                                  PR_SOUND, PR_CHORD, PR_ROOT, PR_VOLUME};
-const char *const menu_name[NMENU] = {"SOUNDS", "MACROS", "SETUP", "DRONE / SYNTH", "KEYS OFF", "UPDATE", "QUIT"};
+const char *const menu_name[NMENU] = {"SOUNDS", "SCENES", "MACROS", "SETUP", "DRONE / SYNTH", "PLAY BY ITSELF", "KEYS OFF", "UPDATE", "QUIT"};
 
 static void say(const char *f, ...)
 {
@@ -67,6 +69,26 @@ static void drone_synth(void)
         say("THIS SP-1 NEEDS NEWER FIRMWARE FOR THAT");
     else
         say(to == PLAY_DRONE ? "DRONE: START BRINGS IT IN, KEYS STAY ON" : "SYNTH: PLAY THE KEYBOARD.  PLAY PICKS THE ENVELOPE");
+}
+
+int app_self(void)
+{
+    int u = app_one();
+    return u >= 0 && units_get(u, 0, CC_SELF) > 0;
+}
+static void by_itself(void)
+{
+    const int to = app_self() ? 0 : 64;
+    if (app_one() < 0) {
+        say("NO SP-1");
+        return;
+    }
+    EACH(u)
+        units_set(u, 0, CC_SELF, to);
+    if (units_get(app_one(), 0, CC_SELF) < 0)
+        say("THIS SP-1 NEEDS NEWER FIRMWARE FOR THAT");
+    else
+        say(to ? "BY ITSELF.  SELF, RANGE, LENGTH, SCALE: IN EDIT" : "IT PLAYS NO MORE BY ITSELF");
 }
 
 static void motion(void)
@@ -121,6 +143,7 @@ void app_save(void)
     for (u = 0; u < NU; u++)
         if (unit[u].id)
             fprintf(f, "place %d %u\n", u, (unsigned)unit[u].id);
+    fprintf(f, "scene_time %d\n", morph.time);
     play_save(f);
     sounds_slots_save(f);
     ok = !fflush(f) && !fsync(fileno(f));
@@ -144,6 +167,9 @@ void app_init(const char *data)
     snprintf(d, sizeof d, "%s/sounds", data);
     mkdir(d, 0755);
     sounds_init(d);
+    snprintf(d, sizeof d, "%s/scenes", data);
+    mkdir(d, 0755);
+    scenes_init(d);
     snprintf(conf, sizeof conf, "%s/quartet.txt", data);
     f = fopen(conf, "r");
     while (f && fgets(line, sizeof line, f)) {
@@ -156,6 +182,9 @@ void app_init(const char *data)
         } else if (!strcmp(key, "place")) {
             if (sscanf(line + at, "%d %u", &u, &id) == 2 && u >= 0 && u < NU)
                 units_place(u, id);
+        } else if (!strcmp(key, "scene_time")) {
+            if (sscanf(line + at, "%d", &u) == 1 && u >= 0 && u < NTIME)
+                morph.time = u;
         } else if (!strcmp(key, "slot")) {
             sounds_slots_load(line + at);
         } else {
@@ -206,6 +235,7 @@ static void reorder(int d)
         return;
     units_swap(a, b);
     sounds_swap(a, b);
+    scenes_swap(a, b);
     play_swap(a, b);
     app.sel = b + 1;
     play.chosen = b;
@@ -318,6 +348,36 @@ static void sounds_key(const PnAction *a, int key)
     }
 }
 
+static void scenes_key(const PnAction *a, int key, int d)
+{
+    const int i = app.scene, mask = scene[i].mask;
+    int u, n = 0;
+    if (a->kind == PN_MOVE) {
+        app.scene = (i + a->dy + NSCENE) % NSCENE;
+        app.sure = 0;
+    } else if (d) {
+        morph.time = clip(morph.time + d, 0, NTIME - 1);
+        changed();
+    } else if (key == K_A_) {
+        for (u = 0; u < NU; u++)
+            n += units_here(u) && (mask >> u & 1);
+        if (!mask)
+            say("SCENE %d IS EMPTY: Y KEEPS ONE THERE", i + 1);
+        else if (!n)
+            say("IT HAS NOTHING FOR THE SP-1S HERE");
+        else if (!scenes_go(i))
+            say("STILL LISTENING TO THE SP-1S: AGAIN IN A MOMENT");
+        else
+            say(morph.time == NTIME - 1 ? "RIGHT STICK: ALONG AND BACK" : morph.time ? "ON THE WAY TO SCENE %d" : "SCENE %d", i + 1);
+    } else if (key == K_Y_ && !units_count()) {
+        say("NO SP-1");
+    } else if (key == K_Y_ && (!mask || sure(300 + i, "Y AGAIN: OVER WHAT IS IN IT"))) {
+        say(scenes_store(i) ? "KEPT AS SCENE %d" : "NOT KEPT: AGAIN IN A MOMENT", i + 1);
+    } else if (key == K_SELECT_ && mask && sure(310 + i, "SELECT AGAIN: EMPTY IT")) {
+        say(scenes_delete(i) ? "SCENE %d EMPTIED" : "COULD NOT EMPTY IT", i + 1);
+    }
+}
+
 static void name_step(int d)
 {
     static const char C[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-";
@@ -411,12 +471,14 @@ static void act(const PnAction *a, int key)
             app.menu = (app.menu + a->dy + NMENU) % NMENU;
         } else if (key == K_A_) {
             switch (app.menu) {
-            case 0: open_view(V_SOUNDS); break;
-            case 1: open_view(V_MACROS); break;
-            case 2: open_view(V_SETUP); break;
-            case 3: drone_synth(); open_view(V_MAIN); break;
-            case 4: play_keys_off(); open_view(V_MAIN); break;
-            case 5:
+            case MENU_SOUNDS: open_view(V_SOUNDS); break;
+            case MENU_SCENES: open_view(V_SCENES); break;
+            case MENU_MACROS: open_view(V_MACROS); break;
+            case MENU_SETUP: open_view(V_SETUP); break;
+            case MENU_SYNTH: drone_synth(); open_view(V_MAIN); break;
+            case MENU_SELF: by_itself(); open_view(V_MAIN); break;
+            case MENU_KEYS_OFF: play_keys_off(); open_view(V_MAIN); break;
+            case MENU_UPDATE:
                 open_view(V_UPDATE);
                 app.ask = app.news == NEW_THERE || app.news == NEW_COMING || app.news == NEW_IN ? app.ask : ASK_CHECK;
                 break;
@@ -426,6 +488,9 @@ static void act(const PnAction *a, int key)
         break;
     case V_SOUNDS:
         sounds_key(a, key);
+        break;
+    case V_SCENES:
+        scenes_key(a, key, d);
         break;
     case V_NAME:
         if (a->kind == PN_MOVE && a->dx) {
@@ -528,7 +593,7 @@ void app_key(int k, int down, uint32_t now)
         open_view(app.view == V_MAIN ? V_MENU : app.view == V_NAME ? V_SOUNDS : V_MAIN);
         break;
     case K_Y_:
-        if (app.view == V_SOUNDS)
+        if (app.view == V_SOUNDS || app.view == V_SCENES)
             act(&a, k);
         else
             play_hold();
@@ -557,6 +622,8 @@ void app_tick(uint32_t now)
     ticked = now - ticked > 200 ? now : ticked + TICK_MS;
     units_tick(now);
     sounds_tick();
+    play.taken = app.view == V_SCENES && morph.to >= 0;
+    scenes_tick(play.taken ? play.stick[1][0] : 0.0f);
     play_tick();
     if (units_count() != here) {      /* one came or went */
         if (units_count() > here)

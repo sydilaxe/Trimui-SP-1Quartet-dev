@@ -10,10 +10,10 @@
 #define BANKS (1 + NVOICE)        /* 0 the unit's own numbers, 1..4 a voice's timbre, waveform and note */
 
 /* control changes */
-enum { CC_GLIDE = 5, CC_VOLUME = 7, CC_MORPH = 12, CC_FEEDBACK, CC_CROSS, CC_DRIVE, CC_FINE, CC_FOLDMOVE, CC_GATE,
+enum { CC_SELF = 3, CC_GLIDE = 5, CC_VOLUME = 7, CC_RANGE = 9, CC_MORPH = 12, CC_FEEDBACK, CC_CROSS, CC_DRIVE, CC_FINE, CC_FOLDMOVE, CC_GATE,
        CC_FOLD = 20, CC_FM, CC_CUTOFF, CC_RESONANCE, CC_SLOPES, CC_PACE, CC_DRIFT, CC_SYMMETRY,
        CC_EBB, CC_PINGS, CC_LOWCUT, CC_HIGHCUT, CC_ON = 80, CC_FILTER = 84, CC_WAVE, CC_CHORD, CC_PATCH, CC_KEPT, CC_ROOT, CC_NOTE,
-       CC_SUSTAIN = 70, CC_RELEASE = 72, CC_ATTACK, CC_DECAY = 75, CC_VELOCITY, CC_KEYS, CC_VOICES, CC_DETUNE = 94, CC_LEVEL = 102, CC_RATIO, CC_OCTAVE, CC_PAN };
+       CC_SUSTAIN = 70, CC_RELEASE = 72, CC_ATTACK, CC_DECAY = 75, CC_VELOCITY, CC_KEYS, CC_VOICES, CC_GOING, CC_DETUNE = 94, CC_LEVEL = 102, CC_RATIO, CC_OCTAVE, CC_PAN, CC_LENGTH = 118, CC_SCALE };
 
 typedef struct {
     int (*count)(void);                              /* MIDI ports now */
@@ -50,6 +50,7 @@ int units_spare(void);                               /* SP-1s beyond the four: l
 int units_get(int u, int bank, int cc);              /* 0..127, or -1 */
 int units_newer(int cc);                             /* a number that older firmware doesn't have */
 void units_set(int u, int bank, int cc, int v);
+extern void (*units_hand)(int u, int bank, int cc);    /* told of each units_set that changed something */
 void units_lean(int u, int bank, int cc, float by);  /* -1..1 from its setting; sent if it moved */
 void units_note(int u, int v, int note, int vel);    /* a voice's own note struck, 1..127; 0: let go */
 void units_key(int u, int note, int vel);            /* a key for the unit to share out itself (MONO, UNISON); 0: let go */

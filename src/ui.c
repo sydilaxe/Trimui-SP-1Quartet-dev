@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "app.h"
+#include "scenes.h"
 #include "font.h"
 
 /* the SP-1's colours: a silver face, a warmer strip down its right side, black slots, white lights, one red mark */
@@ -320,6 +321,8 @@ static void unit_face(int u)
     /* what it plays */
     snprintf(t, sizeof t, "SP-1  %04X", (unsigned)(q->id & 0xFFFFu));
     put(&F_SMALL, x + 14, y + 10, FAINT, t);
+    if (units_get(u, 0, CC_SELF) > 0)     /* it plays by itself */
+        put_right(&F_SMALL, x + FW - SW - 14, y + 10, units_get(u, 0, CC_GOING) >= 64 ? RED : FAINT, "SELF");
     if (item == 0)
         cursor(x + 7, y + 30, FW - SW - 14, 44);
     put_fit(&F_BIG, &F_MID, x + 14, y + 32, FW - SW - 26, INK, sounds_label(u));
@@ -419,6 +422,8 @@ static void foot(void)
     } else {
         if (app.sel)
             snprintf(t, sizeof t, "EDITING SP-1 %d", app.sel);
+        else if (morph.to >= 0 && morph.at < 1.0f)
+            snprintf(t, sizeof t, "TO SCENE %d   %d %%", morph.to + 1, (int)(morph.at * 100.0f));
         else
             snprintf(t, sizeof t, units_count() == 1 ? "ONE SP-1" : "EDITING ALL %d TOGETHER", units_count());
         if (units_spare())
@@ -476,7 +481,7 @@ static void deep(void)
     for (r = 0; r < 17; r++) {
         int k = app.top + r, p = deep_row[k];
         y = 82 + r * 37;
-        if (p == PR_PLAY || p == PR_ON || p == PR_SLOPES || p == PR_SOUND)   /* (a group's first) */
+        if (p == PR_PLAY || p == PR_SELF || p == PR_ON || p == PR_SLOPES || p == PR_SOUND)   /* (a group's first) */
             box(40, y - 3, 890, 1, EDGE);
         put(&F_MID, 42, y + 3, k == app.row ? RED : INK, param[p].name);
         for (c = 0; c < 5; c++) {
@@ -494,7 +499,7 @@ static void deep(void)
                     mixed |= units_here(o) && param_get(o, p, c) != v;
             rbox((float)x, (float)y, (float)w, 30, 6, on ? DARK : FACE, 0);
             ink = on ? WHITE : INK;
-            if (v >= 0 && (param[p].kind == K_LEVEL || param[p].kind == K_TIMBRE || param[p].kind == K_PAN || param[p].kind == K_TIME)) {
+            if (v >= 0 && (param[p].kind == K_LEVEL || param[p].kind == K_TIMBRE || param[p].kind == K_PAN || param[p].kind == K_TIME || param[p].kind == K_SELF || param[p].kind == K_LENGTH)) {
                 /* a slot along the bottom: from the left, or from the middle for a voice's distance */
                 int mid = (c && param[p].kind == K_TIMBRE) || param[p].kind == K_PAN || p == PR_GATE;
                 float f = (float)v / 127.0f, a = mid ? (f < 0.5f ? f : 0.5f) : 0.0f, z = mid ? (f > 0.5f ? f : 0.5f) : f;
@@ -520,12 +525,13 @@ static void deep(void)
 static void menu(void)
 {
     int i;
-    panel(332, 130, 360, 430, "QUARTET");
+    panel(332, 80, 360, 530, "QUARTET");
     for (i = 0; i < NMENU; i++) {
-        int y = 190 + i * 50;
+        int y = 140 + i * 50;
         if (i == app.menu)
             rbox(346, (float)y, 294, 42, 8, DARK, 0);
-        put(&F_MID, 366, y + 9, i == app.menu ? WHITE : INK, i != 3 || app_one() < 0 ? menu_name[i] : app_synth() ? "PLAY AS A DRONE" : "PLAY AS A SYNTH");
+        put(&F_MID, 366, y + 9, i == app.menu ? WHITE : INK, i == MENU_SYNTH && app_one() >= 0 ? app_synth() ? "PLAY AS A DRONE" : "PLAY AS A SYNTH"
+            : i == MENU_SELF && app_self() ? "NO MORE BY ITSELF" : menu_name[i]);
     }
     help("UP DOWN choose   A open   MENU back");
 }
@@ -610,6 +616,43 @@ static void sounds_page(void)
          : app.srow == S_RESET ? "LEFT RIGHT which SP-1   A reset (twice)   MENU back"
          : app.srow == S_NEW   ? "LEFT RIGHT which SP-1   A save to the Brick   MENU back"
                                : "LEFT RIGHT which SP-1   A play it   X name   Y save over it   SELECT delete   MENU back");
+}
+
+static void scenes_page(void)
+{
+    int i, u;
+    char t[60];
+    panel(60, 60, 904, 630, "SCENES");
+    snprintf(t, sizeof t, "GLIDE   %s", time_name[morph.time]);
+    put_right(&F_MID, 888, 74, INK, t);
+    for (i = 0; i < NSCENE; i++) {
+        const Scene *s = &scene[i];
+        const int y = 122 + i * 54, on = i == app.scene, to = i == morph.to;
+        const uint32_t ink = on ? WHITE : INK;
+        if (on)
+            rbox(76, (float)y, 812, 46, 8, DARK, 0);
+        snprintf(t, sizeof t, "%d", i + 1);
+        put_mid(&F_BIG, 112, y + 7, to ? RED : ink, t);
+        if (!s->mask)
+            put(&F_MID, 160, y + 12, on ? 0xC9C8C2u : FAINT, "empty");
+        for (u = 0; u < NU; u++)
+            if (s->mask >> u & 1)
+                put(&F_SMALL, 160 + u * 180, y + 14, units_here(u) ? ink : 0x9A9B97u, s->name[u][0] ? s->name[u] : "-");
+    }
+    /* the way there */
+    rbox(92, 584, 780, 16, 8, SLOT, 0);
+    if (morph.to >= 0)
+        disc(100 + 764 * morph.at, 592, 13, RED, 0);
+    if (morph.to < 0)
+        snprintf(t, sizeof t, "ALL THE SP-1S AS THEY ARE, KEPT AND GLIDED BETWEEN");
+    else if (morph.at >= 1.0f)
+        snprintf(t, sizeof t, "AT SCENE %d", morph.to + 1);
+    else
+        snprintf(t, sizeof t, "TO SCENE %d   %d %%", morph.to + 1, (int)(morph.at * 100.0f));
+    put_mid(&F_MID, 474, 618, INK, t);
+    if (morph.to >= 0)
+        put_mid(&F_SMALL, 474, 646, FAINT, "RIGHT STICK: ALONG AND BACK");
+    help("UP DOWN which   A go there   X B how long it takes   Y keep what plays now   SELECT empty it   MENU back");
 }
 
 static void name_page(void)
@@ -722,6 +765,7 @@ static void page(void)
     case V_DEEP: deep(); break;
     case V_MENU: menu(); break;
     case V_SOUNDS: sounds_page(); break;
+    case V_SCENES: scenes_page(); break;
     case V_NAME: name_page(); break;
     case V_UPDATE: update_page(); break;
     case V_MACROS: macros_page(); break;

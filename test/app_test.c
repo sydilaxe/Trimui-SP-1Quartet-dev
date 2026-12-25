@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "app.h"
+#include "scenes.h"
 #include "ui.h"
 
 enum { FOLD, FM, CUTOFF, RESONANCE };     /* the engine's settings 0..3 (west.h) */
@@ -226,7 +227,7 @@ int main(int c, char **a)
       sounds_play(f0, 1); run(800); check(s[0].filter(-1) == 0 && s[0].filter(1) == -1, "a sound from before there were kinds: LOW");
       b0 = unit[0].val[0][CC_FILTER]; unit[0].val[0][CC_FILTER] = -1; units_set(0, 0, CC_FILTER, 3); run(100); check(s[0].filter(-1) == 0, "an SP-1 with no kinds: left alone"); unit[0].val[0][CC_FILTER] = (int16_t)b0;
       sounds_delete(f0); while (app.sel != was_sel) press(K_RIGHT_); }
-    press(K_MENU_); press(K_A_);
+    press(K_MENU_); app.menu = MENU_SOUNDS; press(K_A_);
     /* one sound onto SP-1 3, then into its first slot, for use on its own */
     presses(K_RIGHT_, 3); check(app.sel == 3, "SP-1 3");
     for (i = 0; strcmp(sound[i].name, "AMBER 1"); i++) {}
@@ -246,7 +247,7 @@ int main(int c, char **a)
 
     /* ---- a keyboard: learning it, macros, notes */
     start(); run(2500); check(nsound == 2, "a damaged file doesn't matter"); check(sounds_play(0, 0) == 1, "what can be read of it is"); run(200);
-    press(K_MENU_); presses(K_DOWN_, 2); press(K_A_); while (app.trow != T_BIND) press(K_DOWN_);
+    press(K_MENU_); app.menu = MENU_SETUP; press(K_A_); while (app.trow != T_BIND) press(K_DOWN_);
     press(K_A_); check(play.learn == 0, "learning");
     for (i = 0; i < 10; i++) { key(0xB0, 20 + i, 10); key(0xB0, 20 + i, 11); check(play.learn == i, "a nudge isn't a turn"); key(0xB0, 20 + i, 40); }
     shot("7-setup"); 
@@ -255,7 +256,7 @@ int main(int c, char **a)
     key(0xB0, 20, 127); run(4000); check(s[0].lean(CUTOFF) > 0.35f && s[3].lean(FOLD) > 0.15f, "knob 1: BRIGHTEN, on every SP-1");
     key(0xB0, 20, 0); key(0xB0, 26, 0); run(4000); check(fabsf(s[1].lean(CUTOFF) + 0.5f) < 0.02f, "the cutoff knob"); key(0xB0, 26, 64);
     key(0xB0, 29, 127); run(4000); check(s[1].lean(CUTOFF) > 0.4f, "the X/Y pad"); key(0xB0, 29, 64); run(3000);
-    press(K_MENU_); press(K_UP_); press(K_A_); check(app.view == V_MACROS, "the macros' page");
+    press(K_MENU_); app.menu = MENU_MACROS; press(K_A_); check(app.view == V_MACROS, "the macros' page");
     press(K_DOWN_); presses(K_X_, 2); press(K_RIGHT_); presses(K_X_, 2); presses(K_RIGHT_, 2); presses(K_X_, 4); shot("8-macros");
     check(play.macro[0].to[0].unit == 2 && play.macro[0].to[0].amount == 60 && cc_leans(0, play.macro[0].to[0].cc), "a macro's target changed"); press(K_MENU_);
     /* notes, spread */
@@ -294,7 +295,7 @@ int main(int c, char **a)
       for (i = 0; i < 200 && !app_offer(); i++) run(20);
       check(app.view == V_UPDATE && i > 60, "offered when it is quiet"); app_key(K_A_, 1, t); app_key(K_A_, 0, t); check(!app.ask, "an A meant for the page before: not taken"); run(1000); shot("16-update"); press(K_A_); check(app.ask == ASK_INSTALL, "A: get it"); app.ask = 0;
       app.news = NEW_COMING; app.news_at = 60; press(K_B_); check(app.view == V_UPDATE, "it is let finish"); shot("17-getting"); app.news = NEW_FAILED; strcpy(app.why, "update check: cannot reach api.github.com, name or service not known, and so on and so on"); shot("18-failed"); press(K_B_); check(app.view == V_MAIN, "B: later");
-      app.news = NEW_CURRENT; press(K_MENU_); app.menu = 5; press(K_A_); check(app.view == V_UPDATE && app.ask == ASK_CHECK, "from the menu: looks"); app.ask = app.news = app.menu = 0; press(K_MENU_); }
+      app.news = NEW_CURRENT; press(K_MENU_); app.menu = MENU_UPDATE; press(K_A_); check(app.view == V_UPDATE && app.ask == ASK_CHECK, "from the menu: looks"); app.ask = app.news = app.menu = 0; press(K_MENU_); }
     /* MONO and UNISON, the wheels, the sounds it comes with */
     { int was_keys = play.keys, h; static float l[256], r[256]; static char mine[MAXSOUND][NAMELEN];
       play.keys = KEYS_SPREAD;
@@ -371,6 +372,53 @@ int main(int c, char **a)
       sounds_play(k, 1); run(800); check(units_get(0, 0, CC_KEYS) == 127 && units_get(0, 0, CC_DECAY) == 60 && !s[0].voice(0), "a synth's sound brings its envelope");
       n = sounds_store(-1, 4); sounds_play(n, 1); run(800); check(units_get(0, 0, CC_KEYS) == 127 && units_get(0, 0, CC_DECAY) == 60, "a drone's sound gives a synth its timbre alone");
       units_set(3, 0, CC_KEYS, 0); play_onoff(3); for (k = 0; k < 4; k++) param_play(k, PLAY_DRONE); run(300); while (app.sel != was_sel) press(K_RIGHT_); }
+    /* ---- by itself, and scenes */
+    { int was_sel = app.sel; float a0[4] = {0}, lo, hi, big, prev; int g, notes_;
+      while (app.view != V_MAIN) press(K_MENU_);
+      while (app.sel) press(K_RIGHT_);
+      app_stick(0, 0, 0); app_stick(1, 0, 0); play.macro[0].value = 0; play.pair[0] = 0; play.pair[1] = 1; play.layout = L_ALL; morph.time = 0;
+      for (k = 0; k < 4; k++) { param_play(k, PLAY_DRONE); units_set(k, 0, CC_PATCH, k); units_set(k, 0, CC_CHORD, 0); } run(300);
+      if (on_count()) press(K_START_);
+      run(300); check(on_count() == 0, "all quiet");
+      press(K_MENU_); app.menu = MENU_SELF; press(K_A_); run(200); check(app_self() && units_get(2, 0, CC_GOING) == 127, "the menu: they play by themselves");
+      for (n = notes_ = 0, k = 0; k < 4; k++) { int last = -1; for (i = 0; i < 300; i++) { run(100); if (units_get(k, 1, CC_NOTE) != last) { last = units_get(k, 1, CC_NOTE); notes_++; } } n += s[k].voice(0) + s[k].voice(1) + s[k].voice(2) + s[k].voice(3); }
+      check(n > 0 && notes_ > 8, "notes, and the Brick knows them"); check(unit[2].touched == 0 || app.now - unit[2].touched > 5000, "no hand's, though"); shot("16-self");
+      press(K_START_); run(20000); check(on_count() == 0 && units_get(0, 0, CC_GOING) == 0, "START: they stop"); press(K_START_); run(20000); check(on_count() > 0, "and go on");
+      sounds_starters(); for (i = 0; i < nsound && strcmp(sound[i].name, "WARM PAD"); i++) {} sounds_play(i, 2); run(800); check(units_get(1, 0, CC_SELF) == 64 && units_get(1, 0, CC_KEYS) == 127, "another sound: it goes on by itself in that"); param_play(1, PLAY_DRONE);
+      press(K_MENU_); app.menu = MENU_SELF; press(K_A_); run(200); check(!app_self() && !units_get(3, 0, CC_GOING), "the menu again: no more");
+      /* two scenes */
+      for (k = 0; k < 4; k++) for (n = 0; n < 4; n++) units_set(k, 0, CC_ON + n, n < 2 ? 127 : 0);
+      for (k = 0; k < 4; k++) { units_set(k, 0, CC_CUTOFF, 30); units_set(k, 0, CC_WAVE, 0); units_set(k, 0, CC_RESONANCE, 10); units_set(k, 0, CC_CHORD, 1); units_set(k, 0, CC_CHORD, 0); units_set(k, 2, CC_NOTE, 57); units_set(k, 3, CC_FOLD, 64); }
+      run(500); press(K_MENU_); app.menu = MENU_SCENES; press(K_A_); check(app.view == V_SCENES, "the scenes' page"); shot("17-scenes-none"); press(K_A_); check(morph.to < 0, "an empty one: nothing"); press(K_Y_); check(scene[0].mask == 15, "scene 1 kept");
+      for (k = 0; k < 4; k++) { units_set(k, 0, CC_CUTOFF, 110); units_set(k, 0, CC_WAVE, 3); units_set(k, 0, CC_RESONANCE, 50); units_set(k, 0, CC_CHORD, 2); units_set(k, 2, CC_NOTE, 62); units_set(k, 3, CC_FOLD, 90); for (n = 0; n < 4; n++) units_set(k, 0, CC_ON + n, n > 0 ? 127 : 0); }
+      units_set(3, 0, CC_SELF, 90); run(500); press(K_DOWN_); press(K_Y_); check(scene[1].mask == 15, "scene 2 kept");
+      press(K_UP_); press(K_A_); run(800);
+      for (ok = 1, k = 0; k < 4; k++) ok &= units_get(k, 0, CC_CUTOFF) == 30 && fabsf(level(k) - 30) < 0.6f && units_get(k, 0, CC_WAVE) == 0 && units_get(k, 0, CC_CHORD) == 0 && s[k].voice(0) && s[k].voice(1) && !s[k].voice(2) && !s[k].voice(3) && s[k].note(1) == 57 && units_get(k, 0, CC_SELF) == 0;
+      check(ok && morph.at == 1, "scene 1 at once: all as it was");
+      /* over thirty seconds, evenly, finer than MIDI's steps */
+      morph.time = 3; press(K_DOWN_); press(K_A_); check(morph.to == 1, "off to scene 2"); prev = s[0].get(CUTOFF) + s[0].lean(CUTOFF); big = 0; lo = prev;
+      for (i = 0; i < 750; i++) { run(20); float x = s[0].get(CUTOFF) + s[0].lean(CUTOFF); big = fmaxf(big, fabsf(x - prev)); prev = x; if (i == 650) { shot("18-morph"); a0[0] = x; a0[1] = (float)units_get(0, 0, CC_WAVE); a0[2] = (float)units_get(1, 0, CC_WAVE); } }
+      hi = prev; printf("  (halfway %.3f, the biggest step %.5f)\n", hi, big);
+      check(fabsf(hi - (30 + 80 * 0.5f) / 127) < 0.02f && big < 0.5f / 127 && lo < hi, "halfway, halfway, and no step of a whole one"); check(a0[1] == 3 && a0[2] == 0, "the waveforms turn one after another");
+      /* a hand on the way */
+      units_set(1, 0, CC_CUTOFF, 5); s[2].fader(CUTOFF, 0.1f); run(16000);
+      check(morph.at == 1 && units_get(1, 0, CC_CUTOFF) == 5 && units_get(2, 0, CC_CUTOFF) == 13 && units_get(2, 0, CC_RESONANCE) == 50, "what a hand moved on the way stays there, the rest goes on");
+      check(units_get(0, 0, CC_CUTOFF) == 110 && s[0].lean(CUTOFF) == 0 && s[0].note(1) == 62 && !s[0].voice(0) && s[0].voice(3) && units_get(3, 0, CC_GOING) == 127, "and there"); check(!strcmp(sounds_label(0), "SCENE 2"), "it is called that"); shot("19-there");
+      /* back, by hand; a keyboard pulled out on the way */
+      morph.time = NTIME - 1; press(K_UP_); press(K_A_); run(3000); check(morph.at == 0 && units_get(0, 0, CC_CUTOFF) == 110, "BY HAND: it waits for the stick");
+      app_stick(1, 1, 0); run(1500); check(morph.at > 0.2f && morph.at < 0.6f && s[0].lean(FM) == 0, "the right stick moves it along, and nothing else"); app_stick(1, 0, 0); run(500); { float m = morph.at; run(1000); check(morph.at == m, "and it stays"); g = nplug; nplug = 0; run(500); nplug = g; run(2500); check(morph.at == m && morph.to == 0, "the hub out and in again: still on the way"); }
+      app_stick(1, 1, 0); run(4500); app_stick(1, 0, 0); run(500); check(morph.at == 1 && units_get(0, 0, CC_CUTOFF) == 30 && units_get(3, 0, CC_SELF) == 0 && s[3].voice(0) && s[3].voice(1) && !s[3].voice(2) && !s[3].voice(3) && s[3].note(1) == 57, "there; the one by itself has its voices back");
+      app_stick(1, -1, 0); run(6000); app_stick(1, 0, 0); run(500); check(morph.at == 0 && units_get(0, 0, CC_CUTOFF) == 110 && units_get(0, 0, CC_WAVE) == 3 && s[0].note(1) == 62, "and all the way back");
+      app_stick(1, 1, 0); run(1000); press(K_MENU_); run(2000); check(s[0].lean(FM) == 0, "the page closed with the stick pushed: it does nothing yet"); app_stick(1, 0, 0); run(500); app_stick(1, 1, 0); run(3000); check(s[0].lean(FM) > 0.2f, "till it is let go"); app_stick(1, 0, 0); run(6000);
+      /* another sound for one of them; all of it again from the files */
+      sounds_play(0, 1); run(1000); { int f = units_get(0, 0, CC_CUTOFF); morph.time = 1; run(8000); check(units_get(0, 0, CC_CUTOFF) == f && units_get(3, 0, CC_CUTOFF) == 30, "one given another sound: it is left at that"); }
+      { FILE *fz; char q2[600]; app_save(); snprintf(q2, sizeof q2, "%s/scenes/5.txt", dir); if ((fz = fopen(q2, "w"))) { fprintf(fz, "quartet scene 1\npart 9 X\n0 22 5\npart 1 A\n0 22 500\n9 9 9\n0 22 50\njunk\npart\n0 21 4\n"); fclose(fz); } start(); run(2500);
+        check(scene[0].mask == 15 && scene[1].mask == 15 && morph.time == 1 && scene[4].mask == 2, "started again: the scenes are there, a damaged one as far as it goes"); morph.time = 0; check(scenes_go(4) == 1, "and even that can be gone to"); run(300); check(units_get(1, 0, CC_CUTOFF) == 50, "for what it has"); }
+      app.scene = 4; app.view = V_SCENES; press(K_SELECT_); check(scene[4].mask, "SELECT asks"); press(K_SELECT_); check(!scene[4].mask, "and empties"); app.view = V_MAIN;
+      for (i = nsound - 1; i >= 0; i--) if (!strcmp(sound[i].name, "SLOW TIDE")) break;
+      for (k = 0; k < 4; k++) { units_set(k, 0, CC_SELF, 0); param_play(k, PLAY_DRONE); units_set(k, 0, CC_CHORD, 1); units_set(k, 0, CC_CHORD, 0); for (n = 0; n < 4; n++) units_set(k, 0, CC_ON + n, 127); }
+      play_onoff(-1);
+      run(300); while (app.sel != was_sel && was_sel) press(K_RIGHT_); }
     key(0x99, 37, 90); run(100); check(on_count() == 4 && s[1].voice(0), "a pad: SP-1 2 on");
     /* the app dies: leans stand up by themselves */
     play.macro[0].value = 1; run(2000); check(s[1].lean(4) != 0, "leaning");

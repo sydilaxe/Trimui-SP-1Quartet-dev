@@ -7,6 +7,8 @@
 #define MAXSOUND 400
 #define NAMELEN 13                /* 12 letters */
 typedef struct { char name[NAMELEN]; int parts; } Sound;
+typedef struct { uint8_t bank, cc, val; } Set;
+#define MAXSET 130
 extern Sound sound[MAXSOUND];
 extern int nsound;
 
@@ -17,6 +19,8 @@ int sounds_store(int i, int sel);                  /* over i; -1: a new one. Its
 int sounds_rename(int i, const char *to);          /* its number now, -1: taken, or not a name */
 int sounds_delete(int i);
 void sounds_starters(void);                        /* the ones it comes with, those not there */
+int sounds_keys(Set *k);                           /* every number that makes a sound, in the order they must be sent; how many */
+void sounds_call(int u, const char *name);         /* what the SP-1 plays is called that, till it gets something else */
 void sounds_tick(void);                            /* sends what waits, a little at a time */
 int sounds_busy(int u);
 void sounds_swap(int a, int b);                    /* two units changed places */

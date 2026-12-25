@@ -1,0 +1,102 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Publish a GitHub release with this tag (e.g. v0.3.0). Leave empty to just build."
+        required: false
+        default: ""
+
+# the release tag, when this run publishes one: a pushed v* tag, a release created on the website, or a manual run with
+# release_tag filled in
+env:
+  RELEASE_TAG: ${{ inputs.release_tag || github.event.release.tag_name || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '' }}
+
+jobs:
+  mustardos:
+    name: MustardOS package (Brick Pro)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          pip install ziglang==0.14.1
+          for s in mustardos/*.sh; do sh -n "$s"; done
+          make -j"$(nproc)" package ZIG="python3 -m ziglang"
+      - name: Check the package
+        run: |
+          b=build/trimui/quartet m=build/Quartet-mustardos.muxapp v=$(make -s version)
+          file $b | grep -q "ARM aarch64"
+          # runs on the firmware's own SDL2, and needs nothing newer than glibc 2.28
+          readelf -d $b | grep -q "libSDL2-2.0.so.0"
+          if objdump -T $b | grep -o "GLIBC_[0-9.]*" | sort -uV | awk -F'[_.]' '$2 > 2 || ($2 == 2 && $3 > 28)' | grep .; then
+            echo "::error::the binary needs a glibc newer than 2.28"; exit 1
+          fi
+          for f in quartet launch.sh mux_launch.sh wake_screen.sh sysinfo.sh glyph/quartet.svg LICENSE LICENSE-mbedtls.txt cacert.pem VERSION; do
+            unzip -Z1 $m | grep -qx "Quartet/$f" || { echo "::error::no $f"; exit 1; }
+          done
+          # the version the updater compares with the release
+          test "$(unzip -p $m Quartet/VERSION)" = "$v"
+          strings $b | grep -qF "$v" || { echo "::error::the binary doesn't carry version $v"; exit 1; }
+          unzip -p $m Quartet/quartet | cmp -s - $b
+          # MustardOS's Archive Manager refuses absolute and .. paths, and anything not a file or folder
+          if unzip -Z1 $m | grep -Eq '^/|(^|/)\.\.(/|$)'; then echo "::error::$m has unsafe paths"; exit 1; fi
+          if unzip -Zl $m | grep -Eq '^[bclps]'; then echo "::error::$m has links or devices"; exit 1; fi
+          (cd build && sha256sum Quartet-mustardos.muxapp > Quartet-mustardos.muxapp.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Quartet-mustardos
+          path: |
+            build/Quartet-mustardos.muxapp
+            build/Quartet-mustardos.muxapp.sha256
+
+  test:
+    name: App tests against the SP-1's own code (host)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The version is the release tag's
+        run: |
+          # a release's tag must be the source's version; between releases the source is never behind the newest tag
+          v=$(make -s version)
+          if [ -n "$RELEASE_TAG" ]; then
+            [ "$RELEASE_TAG" = "v$v" ] || { echo "::error::the release tag is $RELEASE_TAG but src/update.h says $v"; exit 1; }
+          else
+            n=$(git ls-remote --tags --refs origin | sed -n 's|.*refs/tags/v\([0-9][0-9.]*\)$|\1|p' | sort -V | tail -n 1)
+            [ "$(printf '%s\n%s\n' "$n" "$v" | sort -V | tail -n 1)" = "$v" ] ||
+              { echo "::error::v$n is released but src/update.h still says $v"; exit 1; }
+          fi
+      - name: Every page and button, with one to four SP-1s
+        run: make test
+      - name: Self-update against a local fake GitHub
+        run: make update-test
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release' || inputs.release_tag != ''
+    needs: [mustardos, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Quartet-mustardos
+      - name: Create the GitHub release, or add the files to it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c Quartet-mustardos.muxapp.sha256
+          files="Quartet-mustardos.muxapp Quartet-mustardos.muxapp.sha256"
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" $files --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$RELEASE_TAG" $files --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Quartet $RELEASE_TAG" --notes-file .github/release-notes.md --latest
+          fi
